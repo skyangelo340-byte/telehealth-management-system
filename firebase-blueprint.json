@@ -9,7 +9,7 @@
         "email": { "type": "string", "format": "email", "maxLength": 256 },
         "password": { "type": "string", "maxLength": 256 },
         "fullName": { "type": "string", "maxLength": 256 },
-        "role": { "type": "string", "enum": ["patient", "doctor", "admin"] },
+        "role": { "type": "string", "enum": ["patient", "doctor", "staff", "admin"] },
         "googleVerified": { "type": "boolean" },
         "profileLinked": { "type": "boolean" },
         "lastLogin": { "type": "string", "maxLength": 64 },
@@ -149,6 +149,39 @@
         "details": { "type": "string", "maxLength": 2000 }
       },
       "required": ["id", "timestamp", "actorName", "action"]
+    },
+    "MedicalCertificate": {
+      "title": "MedicalCertificate",
+      "description": "Medical certificate request, staff vitals screening, physician sign-off, and released clearance record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "certificateNumber": { "type": "string", "maxLength": 64 },
+        "patientName": { "type": "string", "maxLength": 256 },
+        "purpose": { "type": "string", "maxLength": 128 },
+        "addressedTo": { "type": "string", "maxLength": 256 },
+        "attendingDoctorId": { "type": "string", "maxLength": 128 },
+        "attendingDoctorName": { "type": "string", "maxLength": 256 },
+        "clinicalImpression": { "type": "string", "maxLength": 2000 },
+        "recommendation": { "type": "string", "maxLength": 2000 },
+        "status": {
+          "type": "string",
+          "enum": [
+            "Pending Request",
+            "Staff Screening",
+            "Pending Doctor Review",
+            "Doctor Approved",
+            "Processing",
+            "Issued",
+            "Released",
+            "Declined / Needs Check-Up"
+          ]
+        },
+        "issuedDate": { "type": "string", "maxLength": 32 },
+        "doctorSignedAt": { "type": "string", "maxLength": 64 },
+        "releasedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "certificateNumber", "patientName", "purpose", "status"]
     }
   },
   "firestore": {
@@ -187,6 +220,10 @@
     "/auditLogs/{logId}": {
       "schema": "AuditLogEntry",
       "description": "Clinic governance audit trail."
+    },
+    "/medicalCertificates/{certId}": {
+      "schema": "MedicalCertificate",
+      "description": "Medical certificate requests and issued clinical clearances."
     }
   }
 }

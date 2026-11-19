@@ -1,4 +1,301 @@
-import { AssessmentClinicalReport } from '../types';
+import {
+  AppointmentType,
+  AssessmentClinicalReport,
+  Department,
+  DoctorProfile,
+} from '../types';
+
+export interface SymptomDoctorReferral {
+  department: Department;
+  doctor: DoctorProfile;
+  recommendedAppointmentTypeId?: string;
+  matchedConditionLabel: string;
+  matchedKeywords: string[];
+  referralReason: string;
+  confidenceLabel: string;
+}
+
+interface SymptomRule {
+  departmentId: string;
+  conditionLabel: string;
+  keywords: string[];
+  weight?: number;
+}
+
+const CLINICAL_SYMPTOM_RULES: SymptomRule[] = [
+  {
+    departmentId: 'dept-cardio',
+    conditionLabel: 'Cardiovascular, Blood Pressure & Heart Concerns',
+    weight: 2,
+    keywords: [
+      'dibdib', 'chest', 'high blood', 'blood pressure', 'hypertension', 'presyon',
+      'puso', 'heart', 'palpitation', 'palpitations', 'tibok', 'hingal',
+      'shortness of breath', 'hirap huminga', 'batok', 'nape', 'cholesterol',
+      'arrhythmia', 'cardio', 'cardiology', 'stroke', 'vascular', 'bp',
+    ],
+  },
+  {
+    departmentId: 'dept-dental',
+    conditionLabel: 'Dental, Tooth & Oral Health Concerns',
+    weight: 2,
+    keywords: [
+      'ngipin', 'bagang', 'tooth', 'teeth', 'toothache', 'molar', 'gilagid',
+      'gum', 'gums', 'nangingilo', 'sensitivity', 'cavity', 'cavities', 'pasta',
+      'bunot', 'panga', 'jaw', 'oral', 'bibig', 'mouth', 'singaw', 'dental',
+      'dentist', 'dentista', 'wisdom tooth', 'bleeding gum',
+    ],
+  },
+  {
+    departmentId: 'dept-derma',
+    conditionLabel: 'Dermatology, Skin, Rash & Allergy Concerns',
+    weight: 2,
+    keywords: [
+      'balat', 'skin', 'rash', 'rashes', 'pantal', 'makati', 'kati', 'itch',
+      'itching', 'eczema', 'acne', 'tigyawat', 'pimple', 'pimples', 'hives',
+      'buni', 'alipunga', 'fungal', 'psoriasis', 'peklat', 'scar', 'lesion',
+      'pamumula', 'redness', 'blister', 'derma', 'dermatitis', 'dandruff',
+      'anit', 'scalp', 'kuko', 'skin allergy',
+    ],
+  },
+  {
+    departmentId: 'dept-lab',
+    conditionLabel: 'Diagnostic Workup & Laboratory Screening',
+    weight: 1.5,
+    keywords: [
+      'lab', 'laboratory', 'laboratoryo', 'blood test', 'bloodwork', 'cbc',
+      'urinalysis', 'fecalysis', 'fbs', 'fasting blood sugar', 'lipid profile',
+      'uric acid', 'x-ray', 'xray', 'diagnostic', 'diagnostics', 'lab result',
+      'resulta ng lab', 'pabasa ng resulta', 'specimen', 'swab', 'ecg',
+      'pre-employment', 'annual physical',
+    ],
+  },
+  {
+    departmentId: 'dept-family-planning',
+    conditionLabel: 'Family Planning & Reproductive Health',
+    weight: 2.2,
+    keywords: [
+      'family planning', 'pagpaplano ng pamilya', 'plano ng pamilya', 'birth control',
+      'contraceptive', 'contraceptives', 'pills', 'birth control pills', 'dmpa',
+      'injectable', 'implant', 'subdermal', 'iud', 'condom', 'ligation', 'ligate',
+      'vasectomy', 'pregnancy spacing', 'birth spacing', 'reproductive', 'ob family planning',
+    ],
+  },
+  {
+    departmentId: 'dept-immunization',
+    conditionLabel: 'Immunization & Vaccination (Bakuna)',
+    weight: 2.2,
+    keywords: [
+      'bakuna', 'pabakuna', 'pa-bakuna', 'vaccine', 'vaccination', 'immunization',
+      'booster', 'flu shot', 'flu vaccine', 'tetanus', 'toxoid', 'hepatitis b', 'hepa b',
+      'pneumonia', 'pcv', 'hpv', 'mmr', 'bcg', 'polio', 'pentavalent', 'tigdas', 'measles',
+    ],
+  },
+  {
+    departmentId: 'dept-tb-dots',
+    conditionLabel: 'TB DOTS & Pulmonary Tuberculosis Care',
+    weight: 2.3,
+    keywords: [
+      'tb', 'tb dots', 'dots', 'tuberculosis', 'tuberkulosis', 'ptb', 'pulmonary tb',
+      'ubo nang matagal', 'ubong matagal', '2 weeks cough', 'two weeks cough',
+      'dugo sa plema', 'hemoptysis', 'plema', 'sputum', 'genexpert', 'night sweats',
+      'pawis sa gabi', 'tb screening', 'tb treatment', 'tb medicine',
+    ],
+  },
+  {
+    departmentId: 'dept-anti-rabies',
+    conditionLabel: 'Animal Bite & Anti-Rabies PEP Care',
+    weight: 2.5,
+    keywords: [
+      'anti-rabies', 'anti rabies', 'antirabies', 'rabies', 'kagat ng aso', 'kagat ng pusa',
+      'kinagat', 'nakagat', 'kagat', 'kalmot', 'dog bite', 'cat bite', 'animal bite',
+      'bite', 'scratch', 'erig', 'pep', 'rabipur', 'verorab', 'daga', 'rat bite',
+    ],
+  },
+  {
+    departmentId: 'dept-general',
+    conditionLabel: 'General & Internal Medicine / Primary Care',
+    weight: 1,
+    keywords: [
+      'lagnat', 'fever', 'trangkaso', 'flu', 'ubo', 'cough', 'sipon', 'cold',
+      'lalamunan', 'sore throat', 'ulo', 'headache', 'migraine', 'hilo',
+      'dizziness', 'tiyan', 'stomach', 'abdominal', 'sikmura', 'hyperacidity',
+      'acid', 'ulcer', 'gerd', 'pagtatae', 'diarrhea', 'suka', 'vomiting',
+      'nausea', 'diabetes', 'sugar', 'rayuma', 'joint', 'kasukasuan',
+      'katawan', 'body pain', 'weakness', 'panghihina', 'fatigue', 'pagod',
+      'uti', 'infection', 'impeksyon', 'asthma', 'hika', 'allergy', 'insomnia',
+      'thyroid', 'kidney', 'liver', 'check-up', 'checkup', 'primary care',
+    ],
+  },
+];
+
+function escapeRegex(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function matchesKeyword(lowerText: string, kw: string): boolean {
+  if (kw.includes(' ') || kw.length >= 4) {
+    return lowerText.includes(kw);
+  }
+  const re = new RegExp(`\\b${escapeRegex(kw)}\\b`, 'i');
+  return re.test(lowerText);
+}
+
+export function identifyQualifiedDoctorForSymptoms(params: {
+  symptomText: string;
+  departments: Department[];
+  doctors: DoctorProfile[];
+  appointmentTypes?: AppointmentType[];
+  selectedTypeId?: string;
+}): SymptomDoctorReferral | null {
+  const { symptomText, departments, doctors, appointmentTypes = [], selectedTypeId } = params;
+  const activeDoctors = doctors.filter(
+    (d) => d.status !== 'Inactive' && d.status !== 'Resigned'
+  );
+  if (activeDoctors.length === 0 || departments.length === 0) return null;
+
+  const lower = symptomText.trim().toLowerCase();
+  const deptScores: Record<string, { score: number; matched: string[]; label: string }> = {};
+
+  for (const dept of departments) {
+    deptScores[dept.id] = {
+      score: 0,
+      matched: [],
+      label: dept.name,
+    };
+  }
+
+  for (const rule of CLINICAL_SYMPTOM_RULES) {
+    if (!deptScores[rule.departmentId]) continue;
+    const weight = rule.weight ?? 1;
+    for (const kw of rule.keywords) {
+      if (matchesKeyword(lower, kw)) {
+        deptScores[rule.departmentId].score += weight;
+        if (!deptScores[rule.departmentId].matched.includes(kw)) {
+          deptScores[rule.departmentId].matched.push(kw);
+        }
+        deptScores[rule.departmentId].label = rule.conditionLabel;
+      }
+    }
+  }
+
+  // Dynamic keyword overlap with admin-created departments and doctor specialties
+  const words = lower.split(/[^a-z0-9]+/).filter((w) => w.length >= 4);
+  for (const dept of departments) {
+    const deptCorpus = `${dept.name} ${dept.description}`.toLowerCase();
+    for (const w of words) {
+      if (deptCorpus.includes(w)) {
+        deptScores[dept.id].score += 0.8;
+      }
+    }
+  }
+  for (const doc of activeDoctors) {
+    if (!deptScores[doc.departmentId]) continue;
+    const docCorpus = `${doc.specialty} ${doc.title} ${doc.bio}`.toLowerCase();
+    for (const w of words) {
+      if (docCorpus.includes(w)) {
+        deptScores[doc.departmentId].score += 0.6;
+      }
+    }
+  }
+
+  // Pick highest scoring department (defaulting to Internal & General Medicine if no specific specialty hit)
+  const sortedDepts = [...departments].sort((a, b) => {
+    const diff = (deptScores[b.id]?.score || 0) - (deptScores[a.id]?.score || 0);
+    if (diff !== 0) return diff;
+    if (a.id === 'dept-general') return -1;
+    if (b.id === 'dept-general') return 1;
+    return 0;
+  });
+
+  let matchedDept = sortedDepts[0];
+  const topScore = deptScores[matchedDept.id]?.score || 0;
+  if (topScore === 0) {
+    matchedDept =
+      departments.find((d) => d.id === 'dept-general') || departments[0];
+  }
+
+  // Select best available doctor inside matched department (Active preferred over On Leave)
+  const deptCandidates = activeDoctors.filter((d) => d.departmentId === matchedDept.id);
+  const activeInDept = deptCandidates.filter((d) => d.status === 'Active');
+
+  const scoreDoctor = (doc: DoctorProfile): number => {
+    let s = doc.status === 'Active' ? 10 : 0;
+    if (doc.fullName === matchedDept.headDoctorName) s += 2;
+    const corpus = `${doc.specialty} ${doc.title} ${doc.bio}`.toLowerCase();
+    for (const w of words) {
+      if (corpus.includes(w)) s += 1.5;
+    }
+    return s;
+  };
+
+  let chosenDoctor: DoctorProfile | undefined;
+  let fallbackNotice = '';
+
+  if (activeInDept.length > 0) {
+    chosenDoctor = [...activeInDept].sort((a, b) => scoreDoctor(b) - scoreDoctor(a))[0];
+  } else {
+    // Fallback to Internal & General Medicine active doctor if specialty physicians are currently on leave
+    const generalActive = activeDoctors.filter(
+      (d) => d.departmentId === 'dept-general' && d.status === 'Active'
+    );
+    const anyActive = activeDoctors.filter((d) => d.status === 'Active');
+    chosenDoctor = generalActive[0] || anyActive[0] || deptCandidates[0] || activeDoctors[0];
+    if (chosenDoctor && chosenDoctor.departmentId !== matchedDept.id) {
+      const reassignedDept = departments.find((d) => d.id === chosenDoctor!.departmentId);
+      if (reassignedDept) {
+        fallbackNotice = ` (Note: ${matchedDept.name} specialists are currently on leave, so our system assigned an available Primary Care attending physician in ${reassignedDept.name}.)`;
+        matchedDept = reassignedDept;
+      }
+    }
+  }
+
+  if (!chosenDoctor) return null;
+
+  // Ensure selected appointment type is valid for the referred department
+  let recommendedAppointmentTypeId = selectedTypeId;
+  if (appointmentTypes.length > 0) {
+    const validTypes = appointmentTypes.filter(
+      (t) =>
+        t.active &&
+        (t.departmentIds.length === 0 || t.departmentIds.includes(matchedDept.id))
+    );
+    const currentIsValid = validTypes.some((t) => t.id === selectedTypeId);
+    if (!currentIsValid) {
+      const deptPreferredTypeMap: Record<string, string> = {
+        'dept-dental': 'type-dental-consult',
+        'dept-lab': 'type-lab-service',
+        'dept-family-planning': 'type-family-planning',
+        'dept-immunization': 'type-bakuna',
+        'dept-tb-dots': 'type-tb-dots',
+        'dept-anti-rabies': 'type-anti-rabies',
+      };
+      const targetTypeId = deptPreferredTypeMap[matchedDept.id] || 'type-general-consult';
+      const preferredForDept = validTypes.find((t) => t.id === targetTypeId);
+      recommendedAppointmentTypeId = (preferredForDept || validTypes[0])?.id;
+    }
+  }
+
+  const matchedKeywords = deptScores[matchedDept.id]?.matched.slice(0, 4) || [];
+  const conditionLabel =
+    topScore > 0
+      ? deptScores[matchedDept.id]?.label || matchedDept.name
+      : 'General Clinical Evaluation & Primary Care';
+
+  const referralReason =
+    topScore > 0
+      ? `Batay sa iyong inilagay na sintomas (${matchedKeywords.join(', ') || 'clinical complaint'}), itinalaga ng system si ${chosenDoctor.fullName} (${chosenDoctor.specialty}) sa ${matchedDept.name} bilang pinakakarapat-dapat na doktor para sa iyong kondisyon.${fallbackNotice}`
+      : `Batay sa iyong reklamo, itinalaga ng system si ${chosenDoctor.fullName} (${chosenDoctor.specialty}) sa ${matchedDept.name} para sa paunang pagsusuri at tamang clinical evaluation.${fallbackNotice}`;
+
+  return {
+    department: matchedDept,
+    doctor: chosenDoctor,
+    recommendedAppointmentTypeId,
+    matchedConditionLabel: conditionLabel,
+    matchedKeywords,
+    referralReason,
+    confidenceLabel: topScore >= 2 ? 'Direct Specialty Match' : 'Clinical Triage Match',
+  };
+}
 
 export interface SymptomChatRequestPayload {
   messages: Array<{ sender: 'user' | 'assistant'; text: string }>;

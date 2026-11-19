@@ -411,6 +411,93 @@ export const PublicPages: React.FC<PublicPagesProps> = ({
             </button>
           </div>
         </NeuCard>
+
+        {/* Demo Specialty Doctor & Staff Accounts Quick Access */}
+        <NeuCard className="mt-5 space-y-3">
+          <div>
+            <div className="text-xs font-bold text-[#3478F6] uppercase tracking-wider">
+              Demo Accounts · Doctors &amp; Clinic Staff
+            </div>
+            <p className="text-[11px] text-[#64748B] dark:text-[#A7B4CC] mt-0.5">
+              Click any demo account below to autofill credentials and sign in directly:
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            {[
+              {
+                label: 'Family Planning Doctor',
+                name: 'Dr. Clarissa Mendoza',
+                email: 'dr.clarissa.mendoza@telehealth.com',
+                pass: 'doctor123',
+                badge: 'Family Planning',
+              },
+              {
+                label: 'Bakuna / Immunization Doctor',
+                name: 'Dr. Rafael Villanueva',
+                email: 'dr.rafael.villanueva@telehealth.com',
+                pass: 'doctor123',
+                badge: 'Bakuna',
+              },
+              {
+                label: 'TB DOTS Doctor',
+                name: 'Dr. Emilio Santos',
+                email: 'dr.emilio.santos@telehealth.com',
+                pass: 'doctor123',
+                badge: 'TB DOTS',
+              },
+              {
+                label: 'Anti-Rabies Doctor',
+                name: 'Dr. Beatrice Reyes',
+                email: 'dr.beatrice.reyes@telehealth.com',
+                pass: 'doctor123',
+                badge: 'Anti-Rabies',
+              },
+              {
+                label: 'Medical Certificate Staff',
+                name: 'Camille Bautista (Clinic Staff)',
+                email: 'staff.medcert@telehealth.com',
+                pass: 'staff123',
+                badge: 'Staff · MedCert',
+              },
+            ].map((acc) => (
+              <div
+                key={acc.email}
+                className="neu-inset rounded-xl p-2.5 flex items-center justify-between gap-2 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="font-bold text-[#172B4D] dark:text-[#F1F5F9] truncate">
+                      {acc.name}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#3478F6]/15 text-[#3478F6]">
+                      {acc.badge}
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-mono-tabular text-[#64748B] dark:text-[#94A3B8] truncate">
+                    {acc.email} · pass: {acc.pass}
+                  </div>
+                </div>
+                <NeuButton
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setEmail(acc.email);
+                    setPassword(acc.pass);
+                    const result = onAuthenticateCredentials(acc.email, acc.pass);
+                    if (!result.success) {
+                      setAuthError(result.error || 'Could not sign in with demo account.');
+                    } else {
+                      setAuthError('');
+                    }
+                  }}
+                >
+                  Use
+                </NeuButton>
+              </div>
+            ))}
+          </div>
+        </NeuCard>
       </div>
     );
   }

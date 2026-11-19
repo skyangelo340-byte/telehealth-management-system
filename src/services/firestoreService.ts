@@ -19,6 +19,7 @@ import {
   NotificationItem,
   AuditLogEntry,
   SystemSettingsConfig,
+  MedicalCertificate,
 } from '../types';
 import {
   INITIAL_USERS,
@@ -48,48 +49,66 @@ function stripUndefined<T>(value: T): T {
 
 export async function seedInitialFirestoreData(): Promise<void> {
   try {
-    const usersSnap = await getDocs(collection(db, 'users'));
-    const existingUsers = usersSnap.docs.map((d) => d.data() as User);
-    const hasAdmin = existingUsers.some(
-      (u) => u.email.toLowerCase() === 'admintelehealth@gmail.com'
-    );
+    const [usersSnap, docsSnap, deptsSnap, typesSnap, schedSnap] = await Promise.all([
+      getDocs(collection(db, 'users')),
+      getDocs(collection(db, 'doctors')),
+      getDocs(collection(db, 'departments')),
+      getDocs(collection(db, 'appointmentTypes')),
+      getDocs(collection(db, 'schedules')),
+    ]);
 
-    if (!hasAdmin) {
-      const batch = writeBatch(db);
-      for (const u of INITIAL_USERS) {
+    const existingUserIds = new Set(usersSnap.docs.map((d) => d.id));
+    const existingDocIds = new Set(docsSnap.docs.map((d) => d.id));
+    const existingDeptIds = new Set(deptsSnap.docs.map((d) => d.id));
+    const existingTypeIds = new Set(typesSnap.docs.map((d) => d.id));
+    const existingSchedIds = new Set(schedSnap.docs.map((d) => d.id));
+
+    const batch = writeBatch(db);
+    let writeCount = 0;
+
+    for (const u of INITIAL_USERS) {
+      if (!existingUserIds.has(u.id)) {
         batch.set(doc(db, 'users', u.id), stripUndefined(u));
+        writeCount++;
       }
-      await batch.commit();
     }
 
-    const docsSnap = await getDocs(collection(db, 'doctors'));
-    if (docsSnap.empty) {
-      const batch = writeBatch(db);
-      for (const d of INITIAL_DOCTORS) {
+    for (const d of INITIAL_DOCTORS) {
+      if (!existingDocIds.has(d.id)) {
         batch.set(doc(db, 'doctors', d.id), stripUndefined(d));
+        writeCount++;
       }
-      for (const sKey of Object.keys(INITIAL_SCHEDULES)) {
-        const sched = INITIAL_SCHEDULES[sKey];
-        batch.set(doc(db, 'schedules', sched.doctorId), stripUndefined(sched));
-      }
-      for (const dept of INITIAL_DEPARTMENTS) {
+    }
+
+    for (const dept of INITIAL_DEPARTMENTS) {
+      if (!existingDeptIds.has(dept.id)) {
         batch.set(doc(db, 'departments', dept.id), stripUndefined(dept));
+        writeCount++;
       }
-      for (const t of INITIAL_APPOINTMENT_TYPES) {
+    }
+
+    for (const t of INITIAL_APPOINTMENT_TYPES) {
+      if (!existingTypeIds.has(t.id)) {
         batch.set(doc(db, 'appointmentTypes', t.id), stripUndefined(t));
+        writeCount++;
       }
+    }
+
+    for (const sKey of Object.keys(INITIAL_SCHEDULES)) {
+      const sched = INITIAL_SCHEDULES[sKey];
+      if (!existingSchedIds.has(sched.doctorId)) {
+        batch.set(doc(db, 'schedules', sched.doctorId), stripUndefined(sched));
+        writeCount++;
+      }
+    }
+
+    if (docsSnap.empty) {
       batch.set(doc(db, 'settings', 'main'), stripUndefined(INITIAL_SYSTEM_SETTINGS));
+      writeCount++;
+    }
+
+    if (writeCount > 0) {
       await batch.commit();
-    } else {
-      const schedSnap = await getDocs(collection(db, 'schedules'));
-      if (schedSnap.empty) {
-        const batch = writeBatch(db);
-        for (const sKey of Object.keys(INITIAL_SCHEDULES)) {
-          const sched = INITIAL_SCHEDULES[sKey];
-          batch.set(doc(db, 'schedules', sched.doctorId), stripUndefined(sched));
-        }
-        await batch.commit();
-      }
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'seedInitialFirestoreData');
@@ -187,6 +206,14 @@ export async function saveSystemSettingsToDb(settings: SystemSettingsConfig): Pr
     await setDoc(doc(db, 'settings', 'main'), stripUndefined(settings));
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'settings/main');
+  }
+}
+
+export async function saveMedicalCertificateToDb(cert: MedicalCertificate): Promise<void> {
+  try {
+    await setDoc(doc(db, 'medicalCertificates', cert.id), stripUndefined(cert));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `medicalCertificates/${cert.id}`);
   }
 }
 

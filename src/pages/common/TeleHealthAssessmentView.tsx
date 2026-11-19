@@ -27,7 +27,7 @@ interface TeleHealthAssessmentViewProps {
   mode: 'guest' | 'patient';
   patientProfile?: PatientProfile;
   onNavigate: (screen: ScreenId) => void;
-  onBookAppointmentClick: () => void;
+  onBookAppointmentClick: (chiefSymptoms?: string) => void;
 }
 
 const COMMON_SYMPTOM_STARTERS = [
@@ -188,7 +188,7 @@ export const TeleHealthAssessmentView: React.FC<TeleHealthAssessmentViewProps> =
 
           <NeuButton
             variant="primary"
-            onClick={onBookAppointmentClick}
+            onClick={() => onBookAppointmentClick()}
             icon={<Calendar className="w-4 h-4" />}
             className="!shadow-md"
           >
@@ -466,7 +466,9 @@ export const TeleHealthAssessmentView: React.FC<TeleHealthAssessmentViewProps> =
                             <NeuButton
                               size="sm"
                               variant="primary"
-                              onClick={onBookAppointmentClick}
+                              onClick={() =>
+                                onBookAppointmentClick(m.clinicalReport?.chiefSymptoms?.join(', '))
+                              }
                               icon={<Calendar className="w-3.5 h-3.5" />}
                               className="shrink-0 font-bold self-start sm:self-center"
                             >

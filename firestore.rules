@@ -16,7 +16,7 @@ service cloud.firestore {
         && request.resource.data.email.size() <= 256
         && request.resource.data.fullName is string
         && request.resource.data.fullName.size() <= 256
-        && request.resource.data.role in ['patient', 'doctor', 'admin'];
+        && request.resource.data.role in ['patient', 'doctor', 'staff', 'admin'];
       allow delete: if isValidId(userId);
     }
 
@@ -94,6 +94,28 @@ service cloud.firestore {
     match /settings/{settingId} {
       allow get, list: if true;
       allow create, update: if isValidId(settingId);
+    }
+
+    match /medicalCertificates/{certId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(certId)
+        && request.resource.data.certificateNumber is string
+        && request.resource.data.certificateNumber.size() <= 64
+        && request.resource.data.patientName is string
+        && request.resource.data.patientName.size() <= 256
+        && request.resource.data.purpose is string
+        && request.resource.data.purpose.size() <= 128
+        && request.resource.data.status in [
+          'Pending Request',
+          'Staff Screening',
+          'Pending Doctor Review',
+          'Doctor Approved',
+          'Processing',
+          'Issued',
+          'Released',
+          'Declined / Needs Check-Up'
+        ];
+      allow delete: if isValidId(certId);
     }
   }
 }

@@ -21,6 +21,8 @@ import {
   MessageSquareHeart,
   Building2,
   Pill,
+  FileText,
+  FileCheck2,
 } from 'lucide-react';
 import {
   UserRole,
@@ -79,6 +81,9 @@ export const AppShell: React.FC<AppShellProps> = ({
   const roleNotifications = notifications.filter((n) => {
     if (n.recipientRole !== currentRole) return false;
     if (currentRole === 'admin') return true;
+    if (currentRole === 'staff') {
+      return !n.recipientId || n.recipientId === 'staff-all' || activeRecipientIds.includes(n.recipientId);
+    }
     if (activeRecipientIds.length === 0) return false;
     return activeRecipientIds.includes(n.recipientId);
   });
@@ -331,6 +336,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         { id: 'doctor-availability', label: 'Doctor Availability', icon: <Calendar className="w-4 h-4" /> },
         { id: 'my-appointments', label: 'My Appointments', icon: <ClipboardList className="w-4 h-4" /> },
         { id: 'patient-receipts', label: 'Prescriptions (Rx)', icon: <Pill className="w-4 h-4" /> },
+        { id: 'patient-medical-certificates', label: 'Medical Certificates', icon: <FileText className="w-4 h-4" /> },
         { id: 'patient-profile', label: 'Patient Profile', icon: <User className="w-4 h-4" /> },
         { id: 'patient-notifications', label: 'Notification Center', icon: <Bell className="w-4 h-4" /> },
       ];
@@ -342,9 +348,19 @@ export const AppShell: React.FC<AppShellProps> = ({
         { id: 'doctor-calendar', label: 'Physician Calendar', icon: <Calendar className="w-4 h-4" /> },
         { id: 'appointment-request-review', label: 'Request Reviews', icon: <ClipboardList className="w-4 h-4" /> },
         { id: 'doctor-receipts', label: 'Prescriptions (Rx)', icon: <Pill className="w-4 h-4" /> },
+        { id: 'doctor-medical-certificates', label: 'Medical Certificates', icon: <FileCheck2 className="w-4 h-4" /> },
         { id: 'schedule-availability', label: 'Schedule & Availability', icon: <Clock className="w-4 h-4" /> },
         { id: 'doctor-profile', label: 'Physician Profile', icon: <User className="w-4 h-4" /> },
         { id: 'doctor-notifications', label: 'Notifications', icon: <Bell className="w-4 h-4" /> },
+      ];
+    }
+
+    if (currentRole === 'staff') {
+      return [
+        { id: 'staff-dashboard', label: 'Staff Dashboard', icon: <LayoutDashboard className="w-4 h-4" /> },
+        { id: 'staff-medical-certificates', label: 'Medical Certificates', icon: <FileCheck2 className="w-4 h-4" /> },
+        { id: 'staff-patients', label: 'Patient Lookup', icon: <Users className="w-4 h-4" /> },
+        { id: 'staff-notifications', label: 'Notifications', icon: <Bell className="w-4 h-4" /> },
       ];
     }
 
@@ -501,6 +517,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                         setNotifDropdownOpen(false);
                         if (currentRole === 'patient') onNavigate('patient-notifications');
                         else if (currentRole === 'doctor') onNavigate('doctor-notifications');
+                        else if (currentRole === 'staff') onNavigate('staff-notifications');
                       }}
                       className="text-xs text-[#3478F6] font-semibold hover:underline cursor-pointer"
                     >
@@ -522,6 +539,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                             setNotifDropdownOpen(false);
                             if (currentRole === 'patient') onNavigate('patient-notifications');
                             if (currentRole === 'doctor') onNavigate('doctor-notifications');
+                            if (currentRole === 'staff') onNavigate('staff-notifications');
                           }}
                           className="neu-inset-sm rounded-xl p-2.5 text-xs cursor-pointer hover:bg-white/40"
                         >

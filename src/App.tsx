@@ -13,6 +13,7 @@ import {
   AssessmentSummary,
   AuditLogEntry,
   SystemSettingsConfig,
+  MedicalCertificate,
 } from './types';
 import {
   INITIAL_USERS,
@@ -26,6 +27,7 @@ import {
   INITIAL_ASSESSMENTS,
   INITIAL_AUDIT_LOGS,
   INITIAL_SYSTEM_SETTINGS,
+  INITIAL_MEDICAL_CERTIFICATES,
   DEMO_TODAY,
   computeDoctorAvailabilityForDate,
   formatReadableDate,
@@ -35,6 +37,7 @@ import {
   validateSlotCanBeBooked,
   generateAppointmentReference,
 } from './services/api';
+import { identifyQualifiedDoctorForSymptoms } from './services/symptomTriageService';
 import { initAuth, logoutGoogle } from './services/googleAuth';
 import {
   seedInitialFirestoreData,
@@ -50,8 +53,8 @@ import {
   saveNotificationToDb,
   saveAuditLogToDb,
   saveSystemSettingsToDb,
+  saveMedicalCertificateToDb,
 } from './services/firestoreService';
-import { saveReceiptToIndexedDb } from './services/indexedDbService';
 import { AppShell } from './components/layout/AppShell';
 import { PublicPages } from './pages/public/PublicPages';
 import {
@@ -60,6 +63,7 @@ import {
 } from './pages/patient/PatientBookingFlow';
 import { PatientPortalPages } from './pages/patient/PatientPortalPages';
 import { DoctorPortalPages } from './pages/doctor/DoctorPortalPages';
+import { StaffPortalPages } from './pages/staff/StaffPortalPages';
 import { AdminPortalPages } from './pages/admin/AdminPortalPages';
 import { UseCaseDiagramView } from './pages/common/UseCaseDiagramView';
 import {
@@ -102,6 +106,9 @@ export default function App() {
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(INITIAL_AUDIT_LOGS);
   const [systemSettings, setSystemSettings] = useState<SystemSettingsConfig>(
     INITIAL_SYSTEM_SETTINGS
+  );
+  const [medicalCertificates, setMedicalCertificates] = useState<MedicalCertificate[]>(
+    INITIAL_MEDICAL_CERTIFICATES
   );
 
   useEffect(() => {
@@ -157,6 +164,15 @@ export default function App() {
         setAuditLogs(dbLogs);
       }
     });
+    const unsubMedCerts = subscribeToCollection<MedicalCertificate>(
+      'medicalCertificates',
+      (dbCerts) => {
+        const sorted = [...dbCerts].sort((a, b) =>
+          (b.createdAt || '').localeCompare(a.createdAt || '')
+        );
+        setMedicalCertificates(sorted);
+      }
+    );
 
     return () => {
       unsubscribeAuth();
@@ -169,6 +185,7 @@ export default function App() {
       unsubTypes();
       unsubNotifs();
       unsubLogs();
+      unsubMedCerts();
     };
   }, []);
 
@@ -228,17 +245,16 @@ export default function App() {
     previousMedicalHistory: activePatient.previousMedicalHistory || '',
     emergencyContactName: activePatient.emergencyContactName || '',
     emergencyContactPhone: activePatient.emergencyContactPhone || '',
-    departmentId: 'dept-cardio',
-    doctorId: 'doc-201',
+    departmentId: '',
+    doctorId: '',
     appointmentTypeId: 'type-general-consult',
     consultationMode: 'Online Appointment',
     date: DEMO_TODAY,
-    startTime: '08:00',
-    endTime: '09:00',
-    timeLabel: '8:00 AM – 9:00 AM',
+    startTime: '',
+    endTime: '',
+    timeLabel: '',
     reasonForVisit: '',
     agreedToTerms: false,
-    paymentMethod: 'GCash',
   });
 
   const [lastBookedAppointment, setLastBookedAppointment] = useState<Appointment | null>(null);
@@ -332,6 +348,8 @@ export default function App() {
       }
     } else if (user.role === 'doctor') {
       setCurrentScreen('doctor-dashboard');
+    } else if (user.role === 'staff') {
+      setCurrentScreen('staff-dashboard');
     } else if (user.role === 'admin') {
       setCurrentScreen('admin-dashboard');
     }
@@ -605,15 +623,13 @@ export default function App() {
     setCurrentRole(role);
     if (role === 'patient') setCurrentScreen('patient-dashboard');
     if (role === 'doctor') setCurrentScreen('doctor-dashboard');
+    if (role === 'staff') setCurrentScreen('staff-dashboard');
     if (role === 'admin') setCurrentScreen('admin-dashboard');
     if (role === 'guest') setCurrentScreen('landing');
   };
 
   // Transaction-safe Booking Submission
-  const handleSubmitBooking = async (
-    receiptBase64?: string,
-    receiptSubmittedAt?: string
-  ): Promise<{
+  const handleSubmitBooking = async (): Promise<{
     success: boolean;
     appointment?: Appointment;
     error?: string;
@@ -664,11 +680,6 @@ export default function App() {
       currentMedicationsSnapshot: bookingDraft.currentMedications || 'None reported',
       existingConditionsSnapshot: bookingDraft.existingMedicalConditions || 'None reported',
       status: 'Pending',
-      paymentStatus: receiptBase64 ? 'Payment Pending Verification' : 'Pending Payment',
-      paymentAmountPhp: systemSettings.consultationFeePhp || 10,
-      paymentMethod: 'Manual Clinic QR Code',
-      paymentReceiptUrl: receiptBase64,
-      paymentSubmittedAt: receiptSubmittedAt || new Date().toISOString(),
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       isDemoData: true,
@@ -679,189 +690,45 @@ export default function App() {
     setLastBookedAppointment(newApt);
     setSelectedAppointment(newApt);
 
-    if (receiptBase64) {
-      saveReceiptToIndexedDb(newApt.id, receiptBase64);
-    }
-
     const patNotif: NotificationItem = {
       id: `notif-${Date.now()}-pat`,
       recipientRole: 'patient',
       recipientId: activePatient.id,
       type: 'New Appointment Request',
-      title: `Receipt Submitted — ${refNum}`,
-      message: `Your payment receipt for ${aptType.name} with ${doc.fullName} on ${formatReadableDate(newApt.date)} (${newApt.timeLabel}) was submitted and is pending admin verification.`,
+      title: `Appointment Request Submitted — ${refNum}`,
+      message: `Your request for ${aptType.name} with ${doc.fullName} on ${formatReadableDate(newApt.date)} (${newApt.timeLabel}) has been submitted and is pending confirmation.`,
       appointmentId: newApt.id,
       appointmentRef: refNum,
       read: false,
       createdAt: new Date().toISOString(),
     };
-    const adminNotif: NotificationItem = {
-      id: `notif-${Date.now()}-admin`,
-      recipientRole: 'admin',
-      recipientId: 'usr-admin-main',
+    const docNotif: NotificationItem = {
+      id: `notif-${Date.now()}-doc`,
+      recipientRole: 'doctor',
+      recipientId: doc.id,
       type: 'New Appointment Request',
-      title: `Payment Receipt Verification Needed — ${refNum}`,
-      message: `${bookingDraft.fullName} submitted a payment receipt screenshot for ₱${newApt.paymentAmountPhp || 10}.00 PHP (${refNum}). Please verify in Admin Payment Verification.`,
+      title: `New Appointment Request — ${refNum}`,
+      message: `${bookingDraft.fullName} requested a 1-hour slot on ${formatReadableDate(newApt.date)} (${newApt.timeLabel}).`,
       appointmentId: newApt.id,
       appointmentRef: refNum,
       read: false,
       createdAt: new Date().toISOString(),
     };
 
-    setNotifications((prev) => [patNotif, adminNotif, ...prev]);
+    setNotifications((prev) => [patNotif, docNotif, ...prev]);
     saveNotificationToDb(patNotif);
-    saveNotificationToDb(adminNotif);
+    saveNotificationToDb(docNotif);
 
     appendAuditLog(
       bookingDraft.fullName,
       'patient',
-      'Submitted Appointment Request & Payment Receipt',
+      'Submitted Appointment Request',
       'Appointment',
       refNum,
-      `Uploaded payment receipt screenshot for 1-hour slot ${newApt.timeLabel} on ${newApt.date} with ${doc.fullName}. Status: Payment Pending Verification.`
+      `Booked 1-hour slot ${newApt.timeLabel} on ${newApt.date} with ${doc.fullName}. Status: Pending.`
     );
 
     return { success: true, appointment: newApt };
-  };
-
-  const handleAdminConfirmPayment = (aptId: string) => {
-    const target = appointments.find((a) => a.id === aptId);
-    if (!target) return;
-
-    const isOnline = (target.consultationMode || 'Online Appointment') === 'Online Appointment';
-    const resolvedMeetLink = isOnline
-      ? (target.googleMeetLink || `https://meet.google.com/thc-${target.referenceNumber.slice(-4).toLowerCase()}-med`)
-      : undefined;
-
-    const updatedApt: Appointment = {
-      ...target,
-      status: 'Confirmed',
-      paymentStatus: 'Paid',
-      googleMeetLink: resolvedMeetLink ?? target.googleMeetLink,
-      updatedAt: new Date().toISOString(),
-    };
-
-    setAppointments((prev) => prev.map((a) => (a.id === aptId ? updatedApt : a)));
-    saveAppointmentToDb(updatedApt);
-
-    if (selectedAppointment?.id === aptId) {
-      setSelectedAppointment(updatedApt);
-    }
-
-    const patNotif: NotificationItem = {
-      id: `notif-${Date.now()}-pay-conf`,
-      recipientRole: 'patient',
-      recipientId: target.patientId,
-      type: 'Appointment Confirmation',
-      title: `Payment Verified & Appointment Confirmed — ${target.referenceNumber}`,
-      message: `Your payment of ₱${target.paymentAmountPhp || 10}.00 PHP was verified by clinic admin! Your appointment with ${target.doctorName} for ${formatReadableDate(target.date)} at ${target.timeLabel} is now officially confirmed.`,
-      appointmentId: target.id,
-      appointmentRef: target.referenceNumber,
-      read: false,
-      createdAt: new Date().toISOString(),
-    };
-
-    setNotifications((prev) => [patNotif, ...prev]);
-    saveNotificationToDb(patNotif);
-
-    appendAuditLog(
-      currentUser?.fullName || 'Admin',
-      'admin',
-      'Verified Payment Receipt & Confirmed Appointment',
-      'Appointment',
-      target.referenceNumber,
-      `Verified manual QR receipt payment for booking ${target.referenceNumber} (${target.patientName}). Updated paymentStatus=Paid and status=Confirmed.`
-    );
-  };
-
-  const handleAdminRejectPayment = (aptId: string, reason: string) => {
-    const target = appointments.find((a) => a.id === aptId);
-    if (!target) return;
-
-    const updatedApt: Appointment = {
-      ...target,
-      paymentStatus: 'Rejected',
-      rejectionReason: reason.trim() || 'Receipt screenshot unreadable or incomplete. Please resubmit a clear screenshot.',
-      updatedAt: new Date().toISOString(),
-    };
-
-    setAppointments((prev) => prev.map((a) => (a.id === aptId ? updatedApt : a)));
-    saveAppointmentToDb(updatedApt);
-
-    if (selectedAppointment?.id === aptId) {
-      setSelectedAppointment(updatedApt);
-    }
-
-    const patNotif: NotificationItem = {
-      id: `notif-${Date.now()}-pay-rej`,
-      recipientRole: 'patient',
-      recipientId: target.patientId,
-      type: 'Appointment Rejection',
-      title: `Payment Receipt Rejected — ${target.referenceNumber}`,
-      message: `Your payment receipt for booking ${target.referenceNumber} was declined by admin. Reason: ${updatedApt.rejectionReason}. Please upload a new receipt screenshot in My Appointments.`,
-      appointmentId: target.id,
-      appointmentRef: target.referenceNumber,
-      read: false,
-      createdAt: new Date().toISOString(),
-    };
-
-    setNotifications((prev) => [patNotif, ...prev]);
-    saveNotificationToDb(patNotif);
-
-    appendAuditLog(
-      currentUser?.fullName || 'Admin',
-      'admin',
-      'Rejected Payment Receipt Screenshot',
-      'Appointment',
-      target.referenceNumber,
-      `Declined payment receipt screenshot for booking ${target.referenceNumber}. Reason: ${updatedApt.rejectionReason}`
-    );
-  };
-
-  const handlePatientResubmitReceipt = (aptId: string, receiptBase64: string) => {
-    const target = appointments.find((a) => a.id === aptId);
-    if (!target) return;
-
-    const updatedApt: Appointment = {
-      ...target,
-      paymentStatus: 'Payment Pending Verification',
-      paymentReceiptUrl: receiptBase64,
-      paymentSubmittedAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-
-    setAppointments((prev) => prev.map((a) => (a.id === aptId ? updatedApt : a)));
-    saveAppointmentToDb(updatedApt);
-    saveReceiptToIndexedDb(aptId, receiptBase64);
-
-    if (selectedAppointment?.id === aptId) {
-      setSelectedAppointment(updatedApt);
-    }
-
-    const adminNotif: NotificationItem = {
-      id: `notif-${Date.now()}-resub`,
-      recipientRole: 'admin',
-      recipientId: 'usr-admin-main',
-      type: 'New Appointment Request',
-      title: `New Payment Receipt Resubmitted — ${target.referenceNumber}`,
-      message: `${target.patientName} uploaded a replacement receipt screenshot for booking ${target.referenceNumber}. Please verify in Admin Payment Verification.`,
-      appointmentId: target.id,
-      appointmentRef: target.referenceNumber,
-      read: false,
-      createdAt: new Date().toISOString(),
-    };
-
-    setNotifications((prev) => [adminNotif, ...prev]);
-    saveNotificationToDb(adminNotif);
-
-    appendAuditLog(
-      target.patientName,
-      'patient',
-      'Resubmitted Payment Receipt Screenshot',
-      'Appointment',
-      target.referenceNumber,
-      `Uploaded replacement receipt screenshot for booking ${target.referenceNumber}. Status: Payment Pending Verification.`
-    );
   };
 
   // Appointment Status Handlers
@@ -1309,9 +1176,11 @@ export default function App() {
               ? 'patient-dashboard'
               : currentRole === 'doctor'
                 ? 'doctor-dashboard'
-                : currentRole === 'admin'
-                  ? 'admin-dashboard'
-                  : 'landing'
+                : currentRole === 'staff'
+                  ? 'staff-dashboard'
+                  : currentRole === 'admin'
+                    ? 'admin-dashboard'
+                    : 'landing'
           }
         />
       );
@@ -1427,7 +1296,57 @@ export default function App() {
           assessments={assessments}
           onAddAssessmentSummary={(s) => setAssessments((prev) => [s, ...prev])}
           onAcknowledgeDelayWait={handleAcknowledgeDelayWait}
-          onResubmitPaymentReceipt={handlePatientResubmitReceipt}
+          onBookFromAssessment={(symptoms) => {
+            if (symptoms && symptoms.trim().length >= 3) {
+              const referral = identifyQualifiedDoctorForSymptoms({
+                symptomText: symptoms,
+                departments,
+                doctors,
+                appointmentTypes,
+                selectedTypeId: bookingDraft.appointmentTypeId,
+              });
+              setBookingDraft((prev) => ({
+                ...prev,
+                reasonForVisit: symptoms.trim(),
+                departmentId: referral ? referral.department.id : '',
+                doctorId: referral ? referral.doctor.id : '',
+                appointmentTypeId:
+                  referral?.recommendedAppointmentTypeId || prev.appointmentTypeId,
+                startTime: '',
+                endTime: '',
+                timeLabel: '',
+              }));
+            }
+            setCurrentScreen('book-appointment');
+          }}
+          medicalCertificates={medicalCertificates}
+          doctors={doctors}
+          onRequestMedicalCertificate={(cert) => {
+            setMedicalCertificates((prev) => [cert, ...prev]);
+            saveMedicalCertificateToDb(cert);
+
+            const staffNotif: NotificationItem = {
+              id: `notif-${Date.now()}-medcert-req`,
+              recipientRole: 'staff',
+              recipientId: 'staff-all',
+              type: 'Medical Certificate Update',
+              title: `New MedCert Request — ${cert.certificateNumber}`,
+              message: `${cert.patientName} requested a Medical Certificate for ${cert.purpose} (Requested: ${formatReadableDate(cert.issuedDate)}).`,
+              read: false,
+              createdAt: new Date().toISOString(),
+            };
+            setNotifications((prev) => [staffNotif, ...prev]);
+            saveNotificationToDb(staffNotif);
+
+            appendAuditLog(
+              cert.patientName,
+              'patient',
+              'Requested Medical Certificate',
+              'Appointment',
+              cert.certificateNumber,
+              `Submitted Medical Certificate request for ${cert.purpose}.`
+            );
+          }}
         />
       );
     }
@@ -1528,6 +1447,167 @@ export default function App() {
             );
           }}
           assessments={assessments}
+          medicalCertificates={medicalCertificates}
+          onSaveMedicalCertificate={(cert) => {
+            setMedicalCertificates((prev) => {
+              const exists = prev.some((c) => c.id === cert.id);
+              return exists ? prev.map((c) => (c.id === cert.id ? cert : c)) : [cert, ...prev];
+            });
+            saveMedicalCertificateToDb(cert);
+
+            const nowIso = new Date().toISOString();
+            const newNotifs: NotificationItem[] = [];
+
+            if (cert.status === 'Doctor Approved') {
+              const staffNotif: NotificationItem = {
+                id: `notif-${Date.now()}-medcert-signed`,
+                recipientRole: 'staff',
+                recipientId: 'staff-all',
+                type: 'Medical Certificate Update',
+                title: `Signed by Physician — ${cert.certificateNumber}`,
+                message: `${cert.attendingDoctorName} clinically verified & signed Medical Certificate ${cert.certificateNumber} for ${cert.patientName} (${cert.fitStatus}). Ready for Staff printing & release.`,
+                read: false,
+                createdAt: nowIso,
+              };
+              newNotifs.push(staffNotif);
+              saveNotificationToDb(staffNotif);
+            } else if (cert.status === 'Declined / Needs Check-Up') {
+              const staffNotif: NotificationItem = {
+                id: `notif-${Date.now()}-medcert-dec-st`,
+                recipientRole: 'staff',
+                recipientId: 'staff-all',
+                type: 'Medical Certificate Update',
+                title: `Physician Returned MedCert — ${cert.certificateNumber}`,
+                message: `${cert.attendingDoctorName} marked ${cert.certificateNumber} (${cert.patientName}) as Needs Check-Up: ${cert.doctorDeclineReason}`,
+                read: false,
+                createdAt: nowIso,
+              };
+              newNotifs.push(staffNotif);
+              saveNotificationToDb(staffNotif);
+
+              if (cert.patientId) {
+                const patNotif: NotificationItem = {
+                  id: `notif-${Date.now()}-medcert-dec-pt`,
+                  recipientRole: 'patient',
+                  recipientId: cert.patientId,
+                  type: 'Medical Certificate Update',
+                  title: `Check-Up Required for MedCert — ${cert.certificateNumber}`,
+                  message: `${cert.attendingDoctorName} requires a clinical check-up before signing your Medical Certificate: ${cert.doctorDeclineReason}`,
+                  read: false,
+                  createdAt: nowIso,
+                };
+                newNotifs.push(patNotif);
+                saveNotificationToDb(patNotif);
+              }
+            }
+
+            if (newNotifs.length > 0) {
+              setNotifications((prev) => [...newNotifs, ...prev]);
+            }
+
+            appendAuditLog(
+              activeDoctor.fullName,
+              'doctor',
+              `Medical Certificate ${cert.status}`,
+              'Appointment',
+              cert.certificateNumber,
+              `${activeDoctor.fullName} updated ${cert.certificateNumber} (${cert.patientName}) to ${cert.status}.`
+            );
+          }}
+        />
+      );
+    }
+
+    if (currentRole === 'staff') {
+      const resolvedStaffUser: User =
+        currentUser ||
+        users.find((u) => u.role === 'staff') ||
+        INITIAL_USERS.find((u) => u.role === 'staff') || {
+          id: 'usr-staff-1',
+          email: 'staff.medcert@telehealth.com',
+          fullName: 'Camille Bautista (Clinic Staff)',
+          role: 'staff',
+          googleVerified: false,
+          profileLinked: true,
+          lastLogin: new Date().toISOString(),
+        };
+
+      return (
+        <StaffPortalPages
+          currentScreen={currentScreen}
+          onNavigate={setCurrentScreen}
+          staffUser={resolvedStaffUser}
+          patients={patients}
+          doctors={doctors}
+          appointments={appointments}
+          medicalCertificates={medicalCertificates}
+          onSaveMedicalCertificate={(cert) => {
+            setMedicalCertificates((prev) => {
+              const exists = prev.some((c) => c.id === cert.id);
+              return exists ? prev.map((c) => (c.id === cert.id ? cert : c)) : [cert, ...prev];
+            });
+            saveMedicalCertificateToDb(cert);
+
+            const nowIso = new Date().toISOString();
+
+            if (cert.status === 'Pending Doctor Review' && cert.attendingDoctorId) {
+              const docNotif: NotificationItem = {
+                id: `notif-${Date.now()}-medcert-md`,
+                recipientRole: 'doctor',
+                recipientId: cert.attendingDoctorId,
+                type: 'Medical Certificate Update',
+                title: `MedCert Sign-Off Needed — ${cert.certificateNumber}`,
+                message: `Clinic Staff (${resolvedStaffUser.fullName}) recorded vitals for ${cert.patientName} (${cert.purpose}) and endorsed ${cert.certificateNumber} for your clinical verification & signature.`,
+                read: false,
+                createdAt: nowIso,
+              };
+              setNotifications((prev) => [docNotif, ...prev]);
+              saveNotificationToDb(docNotif);
+            } else if (
+              cert.patientId &&
+              (cert.status === 'Issued' || cert.status === 'Released')
+            ) {
+              const patNotif: NotificationItem = {
+                id: `notif-${Date.now()}-medcert-issued`,
+                recipientRole: 'patient',
+                recipientId: cert.patientId,
+                type: 'Medical Certificate Update',
+                title: `Medical Certificate ${cert.status} — ${cert.certificateNumber}`,
+                message: `Your Medical Certificate (${cert.purpose}) digitally signed by ${cert.attendingDoctorName} is now ${cert.status}. You can print or download the official PDF under Medical Certificates.`,
+                read: false,
+                createdAt: nowIso,
+              };
+              setNotifications((prev) => [patNotif, ...prev]);
+              saveNotificationToDb(patNotif);
+            }
+
+            appendAuditLog(
+              resolvedStaffUser.fullName,
+              'staff',
+              `Medical Certificate Desk (${cert.status})`,
+              'Appointment',
+              cert.certificateNumber,
+              `Staff ${resolvedStaffUser.fullName} updated ${cert.certificateNumber} for ${cert.patientName} (${cert.purpose} · Status: ${cert.status}).`
+            );
+          }}
+          notifications={notifications}
+          onMarkNotificationRead={(id) => {
+            const target = notifications.find((n) => n.id === id);
+            if (target) saveNotificationToDb({ ...target, read: true });
+            setNotifications((prev) =>
+              prev.map((n) => (n.id === id ? { ...n, read: true } : n))
+            );
+          }}
+          onMarkAllNotificationsRead={() => {
+            notifications.forEach((n) => {
+              if (n.recipientRole === 'staff' && !n.read) {
+                saveNotificationToDb({ ...n, read: true });
+              }
+            });
+            setNotifications((prev) =>
+              prev.map((n) => (n.recipientRole === 'staff' ? { ...n, read: true } : n))
+            );
+          }}
         />
       );
     }
@@ -1936,8 +2016,6 @@ export default function App() {
           );
         }}
         onConfirmAppointment={handleConfirmAppointment}
-        onConfirmPayment={handleAdminConfirmPayment}
-        onRejectPayment={handleAdminRejectPayment}
         onOpenCancelModal={(apt) => setCancelModalApt(apt)}
         onOpenRescheduleModal={(apt) => setRescheduleModalApt(apt)}
         auditLogs={auditLogs}

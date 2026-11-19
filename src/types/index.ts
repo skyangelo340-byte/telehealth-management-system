@@ -1,4 +1,4 @@
-export type UserRole = 'guest' | 'patient' | 'doctor' | 'admin';
+export type UserRole = 'guest' | 'patient' | 'doctor' | 'staff' | 'admin';
 
 export type ScreenId =
   // PUBLIC
@@ -22,6 +22,7 @@ export type ScreenId =
   | 'medical-information'
   | 'patient-notifications'
   | 'patient-receipts'
+  | 'patient-medical-certificates'
   | 'telehealth-assessment'
   // DOCTOR
   | 'doctor-dashboard'
@@ -34,6 +35,12 @@ export type ScreenId =
   | 'doctor-profile'
   | 'doctor-notifications'
   | 'doctor-receipts'
+  | 'doctor-medical-certificates'
+  // STAFF
+  | 'staff-dashboard'
+  | 'staff-medical-certificates'
+  | 'staff-patients'
+  | 'staff-notifications'
   // ADMIN
   | 'admin-dashboard'
   | 'patient-management'
@@ -237,6 +244,7 @@ export type NotificationType =
   | 'Upcoming Appointment Reminder'
   | 'Consultation Queue Delay'
   | 'Doctor Schedule Change'
+  | 'Medical Certificate Update'
   | 'Account & Profile';
 
 export interface NotificationItem {
@@ -328,4 +336,70 @@ export interface SystemSettingsConfig {
   clinicQrBankName?: string;
   consultationFeePhp?: number;
 }
+
+export type MedicalCertificateStatus =
+  | 'Pending Request'
+  | 'Staff Screening'
+  | 'Pending Doctor Review'
+  | 'Doctor Approved'
+  | 'Processing'
+  | 'Issued'
+  | 'Released'
+  | 'Declined / Needs Check-Up';
+
+export interface MedicalCertificate {
+  id: string;
+  certificateNumber: string;
+  patientId?: string;
+  patientName: string;
+  patientAgeOrDob: string;
+  patientSex: string;
+  patientContact: string;
+  patientAddress?: string;
+  addressedTo?: string;
+  purpose:
+    | 'Pre-Employment / Work'
+    | 'Fit-to-Work Clearance'
+    | 'School / OJT Requirement'
+    | 'Sick Leave / Medical Excuse'
+    | 'Travel / Sports Clearance'
+    | 'Immunization / Vaccine Clearance'
+    | 'TB DOTS Treatment Clearance'
+    | 'Anti-Rabies Completion Clearance'
+    | 'General Medical Clearance';
+  appointmentId?: string;
+  appointmentRef?: string;
+  patientRequestNotes?: string;
+  staffIntakeNotes?: string;
+  attendingDoctorId: string;
+  attendingDoctorName: string;
+  attendingDoctorLicense: string;
+  departmentName: string;
+  vitalSigns: {
+    bloodPressure: string;
+    temperature: string;
+    heartRate: string;
+    weight?: string;
+    height?: string;
+  };
+  clinicalImpression: string;
+  recommendation: string;
+  fitStatus:
+    | 'Fit to Work / Study'
+    | 'Fit with Restrictions'
+    | 'Needs Rest / Excused'
+    | 'Cleared'
+    | 'Unfit / Needs Further Evaluation';
+  restDays?: number;
+  validUntilDate?: string;
+  issuedDate: string;
+  preparedByStaffName: string;
+  doctorSignedAt?: string;
+  doctorDeclineReason?: string;
+  releasedAt?: string;
+  status: MedicalCertificateStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
 

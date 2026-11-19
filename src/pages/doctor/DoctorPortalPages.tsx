@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Calendar,
   Clock,
@@ -22,6 +22,9 @@ import {
   MoreVertical,
   Image as ImageIcon,
   Languages,
+  FileCheck2,
+  ShieldCheck,
+  Activity,
 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { PrescriptionPdfModal } from '../../components/ui/PrescriptionPdfModal';
@@ -38,6 +41,7 @@ import {
   Appointment,
   NotificationItem,
   AssessmentSummary,
+  MedicalCertificate,
   ScreenId,
 } from '../../types';
 import {
@@ -83,6 +87,8 @@ interface DoctorPortalPagesProps {
   onMarkNotificationRead: (id: string) => void;
   onMarkAllNotificationsRead: () => void;
   assessments: AssessmentSummary[];
+  medicalCertificates?: MedicalCertificate[];
+  onSaveMedicalCertificate?: (cert: MedicalCertificate) => void;
 }
 
 const ALL_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -111,6 +117,8 @@ export const DoctorPortalPages: React.FC<DoctorPortalPagesProps> = ({
   onMarkNotificationRead,
   onMarkAllNotificationsRead,
   assessments,
+  medicalCertificates = [],
+  onSaveMedicalCertificate,
 }) => {
   const { language, setLanguage, isTagalog } = useLanguage();
   const [delayNoticeToast, setDelayNoticeToast] = useState<string>('');
@@ -188,6 +196,73 @@ export const DoctorPortalPages: React.FC<DoctorPortalPagesProps> = ({
   const [rxMedDosage, setRxMedDosage] = useState('');
   const [rxMedQty, setRxMedQty] = useState('#30');
   const [rxMedSig, setRxMedSig] = useState('Take 1 tablet once daily');
+
+  // Doctor Medical Certificate verification & sign-off state
+  const [mcTab, setMcTab] = useState<'PENDING_MD' | 'SIGNED' | 'ALL'>('PENDING_MD');
+  const [activeMcId, setActiveMcId] = useState<string>('');
+  const [mcFindingsDraft, setMcFindingsDraft] = useState<string>('');
+  const [mcFitDraft, setMcFitDraft] = useState<MedicalCertificate['fitStatus']>('Fit to Work / Study');
+  const [mcRestDaysDraft, setMcRestDaysDraft] = useState<string>('');
+  const [mcRecDraft, setMcRecDraft] = useState<string>('');
+  const [mcValidUntilDraft, setMcValidUntilDraft] = useState<string>('');
+  const [mcDeclineReasonDraft, setMcDeclineReasonDraft] = useState<string>('');
+  const [mcToast, setMcToast] = useState<string>('');
+  const [mcError, setMcError] = useState<string>('');
+
+  const myDoctorCertificates = useMemo(
+    () =>
+      medicalCertificates.filter(
+        (c) =>
+          c.attendingDoctorId === doctor.id ||
+          c.attendingDoctorName.toLowerCase() === doctor.fullName.toLowerCase()
+      ),
+    [medicalCertificates, doctor.id, doctor.fullName]
+  );
+
+  const pendingDoctorSignOffs = useMemo(
+    () => myDoctorCertificates.filter((c) => c.status === 'Pending Doctor Review'),
+    [myDoctorCertificates]
+  );
+
+  useEffect(() => {
+    if (currentScreen !== 'doctor-medical-certificates') return;
+    const filtered = myDoctorCertificates.filter((c) => {
+      if (mcTab === 'PENDING_MD') return c.status === 'Pending Doctor Review';
+      if (mcTab === 'SIGNED') {
+        return (
+          c.status === 'Doctor Approved' ||
+          c.status === 'Issued' ||
+          c.status === 'Released'
+        );
+      }
+      return true;
+    });
+    const current =
+      myDoctorCertificates.find((c) => c.id === activeMcId) ||
+      filtered[0] ||
+      pendingDoctorSignOffs[0] ||
+      null;
+    if (!current) return;
+    const linked = current.appointmentId
+      ? appointments.find((a) => a.id === current.appointmentId)
+      : undefined;
+    setMcFindingsDraft(
+      current.clinicalImpression &&
+        !current.clinicalImpression.startsWith('Pending physician clinical review')
+        ? current.clinicalImpression
+        : linked?.consultationSummary || ''
+    );
+    setMcFitDraft(current.fitStatus || 'Fit to Work / Study');
+    setMcRestDaysDraft(current.restDays ? String(current.restDays) : '');
+    setMcRecDraft(
+      current.recommendation &&
+        !current.recommendation.startsWith('Pending Attending Physician')
+        ? current.recommendation
+        : ''
+    );
+    setMcValidUntilDraft(current.validUntilDate || '');
+    setMcDeclineReasonDraft(current.doctorDeclineReason || '');
+  }, [currentScreen, activeMcId, mcTab, myDoctorCertificates, pendingDoctorSignOffs, appointments]);
 
   // SCREEN: DOCTOR PRESCRIPTIONS (RESETA / E-RX)
   if (currentScreen === 'doctor-receipts') {
@@ -2058,7 +2133,7 @@ export const DoctorPortalPages: React.FC<DoctorPortalPagesProps> = ({
                 <div className="text-sm font-bold text-[#172B4D]">{n.title}</div>
                 <p className="text-xs text-[#64748B]">{n.message}</p>
               </div>
-              {n.appointmentId && (
+              {n.appointmentId ? (
                 <NeuButton
                   size="sm"
                   onClick={() => {
@@ -2072,9 +2147,396 @@ export const DoctorPortalPages: React.FC<DoctorPortalPagesProps> = ({
                 >
                   Review
                 </NeuButton>
-              )}
+              ) : n.type === 'Medical Certificate Update' ? (
+                <NeuButton
+                  size="sm"
+                  variant="primary"
+                  onClick={() => {
+                    onMarkNotificationRead(n.id);
+                    onNavigate('doctor-medical-certificates');
+                  }}
+                >
+                  Review MedCert
+                </NeuButton>
+              ) : null}
             </NeuCard>
           ))}
+        </div>
+      </div>
+    );
+  }
+
+  // SCREEN: DOCTOR MEDICAL CERTIFICATES (CLINICAL VERIFICATION & DIGITAL SIGN-OFF)
+  if (currentScreen === 'doctor-medical-certificates') {
+    const filteredCerts = myDoctorCertificates.filter((c) => {
+      if (mcTab === 'PENDING_MD') return c.status === 'Pending Doctor Review';
+      if (mcTab === 'SIGNED') {
+        return (
+          c.status === 'Doctor Approved' ||
+          c.status === 'Issued' ||
+          c.status === 'Released'
+        );
+      }
+      return true;
+    });
+
+    const activeCert =
+      myDoctorCertificates.find((c) => c.id === activeMcId) ||
+      filteredCerts[0] ||
+      pendingDoctorSignOffs[0] ||
+      null;
+
+    const selectCertificateForReview = (cert: MedicalCertificate) => {
+      setActiveMcId(cert.id);
+      const linkedApt = cert.appointmentId
+        ? appointments.find((a) => a.id === cert.appointmentId)
+        : undefined;
+      setMcFindingsDraft(
+        cert.clinicalImpression &&
+          !cert.clinicalImpression.startsWith('Pending physician clinical review')
+          ? cert.clinicalImpression
+          : linkedApt?.consultationSummary || ''
+      );
+      setMcFitDraft(cert.fitStatus || 'Fit to Work / Study');
+      setMcRestDaysDraft(cert.restDays ? String(cert.restDays) : '');
+      setMcRecDraft(
+        cert.recommendation &&
+          !cert.recommendation.startsWith('Pending Attending Physician')
+          ? cert.recommendation
+          : ''
+      );
+      setMcValidUntilDraft(cert.validUntilDate || '');
+      setMcDeclineReasonDraft(cert.doctorDeclineReason || '');
+      setMcError('');
+    };
+
+    const handleApproveAndSignMc = (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!activeCert || !onSaveMedicalCertificate) return;
+      const finalFindings = (
+        mcFindingsDraft.trim() ||
+        (activeCert.clinicalImpression &&
+        !activeCert.clinicalImpression.startsWith('Pending physician')
+          ? activeCert.clinicalImpression
+          : '')
+      ).trim();
+      if (!finalFindings) {
+        setMcError(
+          'Ilagay ang Clinical Findings / Physical Exam Impression bago i-sign ang Medical Certificate.'
+        );
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const updatedCert: MedicalCertificate = {
+        ...activeCert,
+        attendingDoctorId: doctor.id,
+        attendingDoctorName: doctor.fullName,
+        attendingDoctorLicense: doctor.licenseNumber,
+        departmentName: doctor.departmentName,
+        clinicalImpression: finalFindings,
+        fitStatus: mcFitDraft,
+        restDays: mcRestDaysDraft.trim() ? Number(mcRestDaysDraft) || undefined : undefined,
+        recommendation:
+          mcRecDraft.trim() ||
+          (mcFitDraft === 'Needs Rest / Excused'
+            ? 'Advised adequate rest and hydration; return for follow-up if symptoms persist.'
+            : 'Clinically cleared for the stated purpose based on evaluation and vital signs.'),
+        validUntilDate: mcValidUntilDraft || undefined,
+        doctorSignedAt: nowIso,
+        doctorDeclineReason: undefined,
+        status: 'Doctor Approved',
+        updatedAt: nowIso,
+      };
+
+      onSaveMedicalCertificate(updatedCert);
+      setMcError('');
+      setMcToast(
+        `Signed & Approved ${updatedCert.certificateNumber} for ${updatedCert.patientName}. Endorsed back to Clinic Staff for printing & release.`
+      );
+      setTimeout(() => setMcToast(''), 5000);
+    };
+
+    const handleDeclineMc = () => {
+      if (!activeCert || !onSaveMedicalCertificate) return;
+      if (!mcDeclineReasonDraft.trim()) {
+        setMcError(
+          'Ilagay ang dahilan kung bakit kailangan munang magpa-check-up o kung bakit hindi ma-approve.'
+        );
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      const declinedCert: MedicalCertificate = {
+        ...activeCert,
+        attendingDoctorId: doctor.id,
+        attendingDoctorName: doctor.fullName,
+        attendingDoctorLicense: doctor.licenseNumber,
+        doctorDeclineReason: mcDeclineReasonDraft.trim(),
+        status: 'Declined / Needs Check-Up',
+        updatedAt: nowIso,
+      };
+      onSaveMedicalCertificate(declinedCert);
+      setMcError('');
+      setMcToast(
+        `Returned ${declinedCert.certificateNumber} — Staff and Patient were notified that an evaluation/check-up is required.`
+      );
+      setTimeout(() => setMcToast(''), 5000);
+    };
+
+    const linkedApt = activeCert?.appointmentId
+      ? appointments.find((a) => a.id === activeCert.appointmentId)
+      : undefined;
+
+    return (
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-bold text-[#172B4D]">
+              Medical Certificate Verification &amp; Digital Sign-Off
+            </h1>
+            <p className="text-xs text-[#64748B]">
+              Suriin ang vital signs na kinuha ng Clinic Staff at ang consultation record ng pasyente, itakda ang Fit Status, at i-sign bago i-release ng Staff.
+            </p>
+          </div>
+          <div className="neu-inset p-1 rounded-xl inline-flex gap-1 text-xs font-semibold">
+            {[
+              { id: 'PENDING_MD', label: `Needs Sign-Off (${pendingDoctorSignOffs.length})` },
+              { id: 'SIGNED', label: 'Signed / Released' },
+              { id: 'ALL', label: `All (${myDoctorCertificates.length})` },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setMcTab(tab.id as typeof mcTab)}
+                className={`px-3 py-1.5 rounded-lg cursor-pointer transition-all ${
+                  mcTab === tab.id
+                    ? 'bg-[#3478F6] text-white'
+                    : 'text-[#64748B] hover:text-[#172B4D]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {mcToast && (
+          <div className="neu-raised rounded-xl p-3 text-xs font-semibold text-[#16865C] flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{mcToast}</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* LEFT: Queue for this Doctor */}
+          <div className="lg:col-span-5 space-y-3 max-h-[700px] overflow-y-auto pr-1">
+            {filteredCerts.length === 0 ? (
+              <NeuCard className="text-center py-10 text-xs text-[#64748B] space-y-2">
+                <FileCheck2 className="w-7 h-7 text-[#64748B] mx-auto" />
+                <div className="font-bold text-sm text-[#172B4D]">
+                  No Medical Certificates in This View
+                </div>
+                <p>
+                  Requests screened by Clinic Staff and endorsed to {doctor.fullName} will appear here for your clinical review and signature.
+                </p>
+              </NeuCard>
+            ) : (
+              filteredCerts.map((cert) => {
+                const isSelected = activeCert?.id === cert.id;
+                return (
+                  <NeuCard
+                    key={cert.id}
+                    onClick={() => selectCertificateForReview(cert)}
+                    className={`space-y-2 cursor-pointer transition-all ${
+                      isSelected ? 'ring-2 ring-[#3478F6]' : ''
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-mono-tabular font-bold text-[#3478F6]">
+                        {cert.certificateNumber}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold ${
+                          cert.status === 'Pending Doctor Review'
+                            ? 'bg-[#C68117]/15 text-[#C68117]'
+                            : cert.status === 'Declined / Needs Check-Up'
+                              ? 'bg-[#C63D4D]/15 text-[#C63D4D]'
+                              : 'bg-[#16865C]/15 text-[#16865C]'
+                        }`}
+                      >
+                        {cert.status}
+                      </span>
+                    </div>
+                    <div className="text-sm font-bold text-[#172B4D]">{cert.patientName}</div>
+                    <div className="text-xs text-[#64748B]">
+                      {cert.purpose} · Screened by {cert.preparedByStaffName}
+                    </div>
+                    <div className="text-[11px] text-[#64748B]">
+                      BP: {cert.vitalSigns.bloodPressure} · Temp: {cert.vitalSigns.temperature} · HR:{' '}
+                      {cert.vitalSigns.heartRate}
+                    </div>
+                  </NeuCard>
+                );
+              })
+            )}
+          </div>
+
+          {/* RIGHT: Physician Clinical Verification Form */}
+          <NeuCard className="lg:col-span-7 space-y-4">
+            {!activeCert ? (
+              <div className="text-center py-14 text-xs text-[#64748B]">
+                Select a Medical Certificate request from the left queue to inspect vital signs, review consultation records, and apply your clinical signature.
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-black/5">
+                  <div>
+                    <div className="text-xs font-mono-tabular font-bold text-[#3478F6]">
+                      {activeCert.certificateNumber} · {activeCert.status}
+                    </div>
+                    <h2 className="text-lg font-bold text-[#172B4D]">
+                      {activeCert.patientName} — {activeCert.purpose}
+                    </h2>
+                    <div className="text-xs text-[#64748B]">
+                      Age/DOB: {activeCert.patientAgeOrDob} · Sex: {activeCert.patientSex}
+                      {activeCert.addressedTo ? ` · Addressed To: ${activeCert.addressedTo}` : ''}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Staff Screened Vitals & Linked Consultation */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div className="neu-inset rounded-xl p-3 space-y-1">
+                    <div className="font-bold text-[#172B4D] flex items-center gap-1.5">
+                      <Activity className="w-3.5 h-3.5 text-[#3478F6]" />
+                      <span>Vitals Recorded by Staff</span>
+                    </div>
+                    <div className="text-[#475569]">
+                      BP: <strong>{activeCert.vitalSigns.bloodPressure}</strong> · Temp:{' '}
+                      <strong>{activeCert.vitalSigns.temperature}</strong>
+                    </div>
+                    <div className="text-[#475569]">
+                      HR: <strong>{activeCert.vitalSigns.heartRate}</strong>
+                      {activeCert.vitalSigns.weight ? ` · Wt: ${activeCert.vitalSigns.weight}` : ''}
+                      {activeCert.vitalSigns.height ? ` · Ht: ${activeCert.vitalSigns.height}` : ''}
+                    </div>
+                    {activeCert.staffIntakeNotes && (
+                      <div className="text-[#64748B] pt-1">
+                        <strong>Staff Notes:</strong> {activeCert.staffIntakeNotes}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="neu-inset rounded-xl p-3 space-y-1">
+                    <div className="font-bold text-[#172B4D] flex items-center gap-1.5">
+                      <FileText className="w-3.5 h-3.5 text-[#16865C]" />
+                      <span>Linked Consultation Record</span>
+                    </div>
+                    {linkedApt ? (
+                      <>
+                        <div className="font-semibold text-[#3478F6]">
+                          {linkedApt.referenceNumber} ({linkedApt.status}) · {formatReadableDate(linkedApt.date)}
+                        </div>
+                        <div className="text-[#475569] line-clamp-3">
+                          {linkedApt.consultationSummary || linkedApt.reasonForVisit}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="text-[#C68117] font-semibold">
+                        No linked appointment on record (Walk-in / Screening). Verify if an evaluation is required before signing.
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <form onSubmit={handleApproveAndSignMc} className="space-y-4">
+                  <NeuTextarea
+                    label="Clinical Findings / Physical Examination Impression"
+                    required
+                    rows={3}
+                    placeholder="e.g., Essentially normal physical examination findings; afebrile, clear breath sounds, stable cardiovascular status. Clinically cleared."
+                    value={mcFindingsDraft}
+                    onChange={(e) => setMcFindingsDraft(e.target.value)}
+                  />
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <NeuSelect
+                      label="Medical Clearance / Fit Status"
+                      value={mcFitDraft}
+                      onChange={(e) =>
+                        setMcFitDraft(e.target.value as MedicalCertificate['fitStatus'])
+                      }
+                      options={[
+                        { value: 'Fit to Work / Study', label: 'Fit to Work / Study' },
+                        { value: 'Cleared', label: 'Cleared' },
+                        { value: 'Fit with Restrictions', label: 'Fit with Restrictions' },
+                        { value: 'Needs Rest / Excused', label: 'Needs Rest / Excused' },
+                        {
+                          value: 'Unfit / Needs Further Evaluation',
+                          label: 'Unfit / Needs Further Evaluation',
+                        },
+                      ]}
+                    />
+                    <NeuInput
+                      label="Rest Days (If Excused)"
+                      type="number"
+                      min={0}
+                      max={60}
+                      placeholder="0"
+                      value={mcRestDaysDraft}
+                      onChange={(e) => setMcRestDaysDraft(e.target.value)}
+                    />
+                    <NeuInput
+                      label="Valid Until (Optional)"
+                      type="date"
+                      value={mcValidUntilDraft}
+                      onChange={(e) => setMcValidUntilDraft(e.target.value)}
+                    />
+                  </div>
+
+                  <NeuInput
+                    label="Physician Recommendation / Remarks"
+                    placeholder="e.g., Fit for full employment duties; continue prescribed maintenance if any."
+                    value={mcRecDraft}
+                    onChange={(e) => setMcRecDraft(e.target.value)}
+                  />
+
+                  <div className="neu-inset rounded-xl p-3 space-y-2">
+                    <div className="text-xs font-bold text-[#C63D4D]">
+                      Need In-Person / TeleConsult Evaluation First?
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        placeholder="Reason for requiring check-up (e.g., No recent physical exam / elevated BP 150/90)..."
+                        value={mcDeclineReasonDraft}
+                        onChange={(e) => setMcDeclineReasonDraft(e.target.value)}
+                        className="neu-inset flex-1 rounded-xl px-3 py-2 text-xs text-[#172B4D]"
+                      />
+                      <NeuButton type="button" size="sm" variant="danger" onClick={handleDeclineMc}>
+                        Decline / Require Check-Up
+                      </NeuButton>
+                    </div>
+                  </div>
+
+                  {mcError && <p className="text-xs font-semibold text-[#C63D4D]">{mcError}</p>}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-black/5">
+                    <div className="text-[11px] text-[#64748B]">
+                      Signing as <strong>{doctor.fullName}</strong> (PRC: {doctor.licenseNumber})
+                    </div>
+                    <NeuButton
+                      type="submit"
+                      variant="primary"
+                      icon={<ShieldCheck className="w-4 h-4" />}
+                    >
+                      Sign &amp; Approve Medical Certificate
+                    </NeuButton>
+                  </div>
+                </form>
+              </>
+            )}
+          </NeuCard>
         </div>
       </div>
     );
@@ -2095,7 +2557,41 @@ export const DoctorPortalPages: React.FC<DoctorPortalPagesProps> = ({
             {doctor.title} · License: <span className="font-mono-tabular">{doctor.licenseNumber}</span>
           </p>
         </div>
+
+        {pendingDoctorSignOffs.length > 0 && (
+          <NeuButton
+            variant="primary"
+            icon={<FileCheck2 className="w-4 h-4" />}
+            onClick={() => onNavigate('doctor-medical-certificates')}
+          >
+            Review MedCert Sign-Offs ({pendingDoctorSignOffs.length})
+          </NeuButton>
+        )}
       </div>
+
+      {pendingDoctorSignOffs.length > 0 && (
+        <NeuCard className="border-l-4 border-l-[#3478F6] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="text-sm font-bold text-[#172B4D] flex items-center gap-2">
+              <FileCheck2 className="w-4 h-4 text-[#3478F6]" />
+              <span>
+                {pendingDoctorSignOffs.length} Medical Certificate Request(s) Endorsed by Clinic Staff for Your Sign-Off
+              </span>
+            </div>
+            <p className="text-xs text-[#64748B]">
+              Patients:{' '}
+              {pendingDoctorSignOffs.map((c) => `${c.patientName} (${c.certificateNumber})`).join(', ')}
+            </p>
+          </div>
+          <NeuButton
+            size="sm"
+            variant="primary"
+            onClick={() => onNavigate('doctor-medical-certificates')}
+          >
+            Open MedCert Review →
+          </NeuButton>
+        </NeuCard>
+      )}
 
       {/* Key Metrics Row (Tabular Numerals) */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
@@ -2200,36 +2696,6 @@ export const DoctorPortalPages: React.FC<DoctorPortalPagesProps> = ({
                     >
                       Inspect Intake
                     </NeuButton>
-                    {req.paymentReceiptUrl && (
-                      <NeuButton
-                        size="sm"
-                        onClick={() => {
-                          if (req.paymentReceiptUrl) {
-                            const receiptWindow = null;
-                            const overlay = document.createElement('div');
-                            overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(2,6,23,.88);display:flex;align-items:center;justify-content:center;padding:24px;cursor:zoom-out';
-                            overlay.setAttribute('role', 'dialog');
-                            overlay.setAttribute('aria-label', 'Payment receipt');
-                            overlay.tabIndex = 0;
-                            const image = document.createElement('img');
-                            image.src = req.paymentReceiptUrl;
-                            image.alt = 'Payment receipt';
-                            image.style.cssText = 'max-width:95vw;max-height:90vh;object-fit:contain;border-radius:12px;background:white;box-shadow:0 20px 60px rgba(0,0,0,.45)';
-                            overlay.appendChild(image);
-                            overlay.addEventListener('click', () => overlay.remove());
-                            overlay.addEventListener('keydown', event => { if (event.key === 'Escape') overlay.remove(); });
-                            document.body.appendChild(overlay);
-                            overlay.focus();
-                            if (receiptWindow) {
-                              receiptWindow.document.write('<!doctype html><html><head><title>Payment receipt</title><style>body{margin:0;background:#111;display:grid;place-items:center;min-height:100vh}img{max-width:96vw;max-height:96vh;object-fit:contain}</style></head><body><img src="' + req.paymentReceiptUrl + '" alt="Payment receipt"></body></html>');
-                              receiptWindow.document.close();
-                            }
-                          }
-                        }}
-                      >
-                        View Receipt
-                      </NeuButton>
-                    )}
                   </div>
                 </NeuCard>
               ))}

@@ -30,6 +30,7 @@ import {
   Code2,
   Activity,
   Languages,
+  FileText,
 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { PrescriptionPdfModal } from '../../components/ui/PrescriptionPdfModal';
@@ -44,11 +45,17 @@ import {
   triggerDomPrintReseta,
 } from '../../utils/prescriptionPdf';
 import {
+  downloadMedicalCertificatePdf,
+  printMedicalCertificatePdf,
+} from '../../utils/medicalCertificatePdf';
+import {
   PatientProfile,
+  DoctorProfile,
   Appointment,
   NotificationItem,
   AssessmentSummary,
   AssessmentMessage,
+  MedicalCertificate,
   ScreenId,
 } from '../../types';
 import {
@@ -77,13 +84,16 @@ interface PatientPortalPagesProps {
   onSelectAppointment: (apt: Appointment) => void;
   onOpenCancelModal: (apt: Appointment) => void;
   onOpenRescheduleModal: (apt: Appointment) => void;
-  onResubmitPaymentReceipt?: (aptId: string, receiptBase64: string) => void;
   notifications: NotificationItem[];
   onMarkNotificationRead: (id: string) => void;
   onMarkAllNotificationsRead: () => void;
   assessments: AssessmentSummary[];
   onAddAssessmentSummary: (summary: AssessmentSummary) => void;
   onAcknowledgeDelayWait?: (aptId: string) => void;
+  onBookFromAssessment?: (symptoms?: string) => void;
+  medicalCertificates?: MedicalCertificate[];
+  doctors?: DoctorProfile[];
+  onRequestMedicalCertificate?: (cert: MedicalCertificate) => void;
 }
 
 export const PatientPortalPages: React.FC<PatientPortalPagesProps> = ({
@@ -96,21 +106,18 @@ export const PatientPortalPages: React.FC<PatientPortalPagesProps> = ({
   onSelectAppointment,
   onOpenCancelModal,
   onOpenRescheduleModal,
-  onResubmitPaymentReceipt,
   notifications,
   onMarkNotificationRead,
   onMarkAllNotificationsRead,
   assessments,
   onAddAssessmentSummary,
   onAcknowledgeDelayWait,
+  onBookFromAssessment,
+  medicalCertificates = [],
+  doctors = [],
+  onRequestMedicalCertificate,
 }) => {
   const { language, setLanguage, isTagalog } = useLanguage();
-
-  // Resubmit Receipt Modal State
-  const [resubmitModalApt, setResubmitModalApt] = useState<Appointment | null>(null);
-  const [resubmitImagePreview, setResubmitImagePreview] = useState<string>('');
-  const [resubmitError, setResubmitError] = useState<string | null>(null);
-  const patientResubmitFileInputRef = React.useRef<HTMLInputElement | null>(null);
   // Filter appointments for this patient
   const myAppointments = useMemo(
     () => appointments.filter((a) => a.patientId === patientProfile.id),
@@ -154,7 +161,22 @@ export const PatientPortalPages: React.FC<PatientPortalPagesProps> = ({
   const [rxActionMenuOpen, setRxActionMenuOpen] = useState(false);
   const [rxHeaderMenuOpen, setRxHeaderMenuOpen] = useState(false);
   const [patientRxFilter, setPatientRxFilter] = useState<'ALL' | 'ISSUED' | 'PENDING'>('ALL');
+  const [mcPurpose, setMcPurpose] = useState<MedicalCertificate['purpose']>('Pre-Employment / Work');
+  const [mcAppointmentId, setMcAppointmentId] = useState<string>('');
+  const [mcPreferredDoctorId, setMcPreferredDoctorId] = useState<string>('');
+  const [mcAddressedTo, setMcAddressedTo] = useState<string>('');
+  const [mcNotes, setMcNotes] = useState('');
+  const [mcToast, setMcToast] = useState('');
 
+  const myMedicalCertificates = useMemo(
+    () =>
+      medicalCertificates.filter(
+        (c) =>
+          c.patientId === patientProfile.id ||
+          c.patientName.toLowerCase() === patientProfile.fullName.toLowerCase()
+      ),
+    [medicalCertificates, patientProfile.id, patientProfile.fullName]
+  );
 
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();
@@ -165,6 +187,315 @@ export const PatientPortalPages: React.FC<PatientPortalPagesProps> = ({
     setProfileSavedToast(true);
     setTimeout(() => setProfileSavedToast(false), 3500);
   };
+
+  // SCREEN: PATIENT MEDICAL CERTIFICATES
+  if (currentScreen === 'patient-medical-certificates') {
+    const activeDoctors = doctors.filter((d) => d.status === 'Active');
+    const eligibleAppointments = myAppointments.filter(
+      (a) => a.status === 'Completed' || a.status === 'Confirmed' || a.status === 'Rescheduled'
+    );
+    const completedAppointments = myAppointments.filter((a) => a.status === 'Completed');
+
+    const handleSubmitMedCertRequest = (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!onRequestMedicalCertificate) return;
+      const nowIso = new Date().toISOString();
+      const linkedApt = appointments.find((a) => a.id === mcAppointmentId);
+      const chosenDoc =
+        (linkedApt ? doctors.find((d) => d.id === linkedApt.doctorId) : undefined) ||
+        doctors.find((d) => d.id === mcPreferredDoctorId) ||
+        activeDoctors[0] ||
+        doctors[0];
+
+      const cert: MedicalCertificate = {
+        id: `mc-${Date.now()}`,
+        certificateNumber: `MC-2026-${String(1001 + medicalCertificates.length).padStart(4, '0')}`,
+        patientId: patientProfile.id,
+        patientName: patientProfile.fullName,
+        patientAgeOrDob: patientProfile.dateOfBirth,
+        patientSex: patientProfile.sex,
+        patientContact: patientProfile.contactNumber || patientProfile.email,
+        addressedTo: mcAddressedTo.trim() || undefined,
+        purpose: mcPurpose,
+        appointmentId: linkedApt?.id,
+        appointmentRef: linkedApt?.referenceNumber,
+        patientRequestNotes:
+          mcNotes.trim() || `Requested Medical Certificate for ${mcPurpose}.`,
+        attendingDoctorId: chosenDoc?.id || '',
+        attendingDoctorName: chosenDoc?.fullName || 'To be assigned by Staff',
+        attendingDoctorLicense: chosenDoc?.licenseNumber || 'On File',
+        departmentName: chosenDoc?.departmentName || 'Outpatient Services',
+        vitalSigns: {
+          bloodPressure: 'Pending Staff Vitals',
+          temperature: 'Pending Staff Vitals',
+          heartRate: 'Pending Staff Vitals',
+        },
+        clinicalImpression: linkedApt?.consultationSummary
+          ? `Linked Consultation (${linkedApt.referenceNumber}): ${linkedApt.consultationSummary}`
+          : mcNotes.trim() || `Patient requested Medical Certificate (${mcPurpose}).`,
+        recommendation: 'Pending Clinic Staff intake & Attending Physician sign-off.',
+        fitStatus: 'Fit to Work / Study',
+        issuedDate: DEMO_TODAY,
+        preparedByStaffName: 'Clinic Staff Queue',
+        status: 'Pending Request',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      onRequestMedicalCertificate(cert);
+      setMcNotes('');
+      setMcAddressedTo('');
+      setMcAppointmentId('');
+      setMcToast(
+        `Request ${cert.certificateNumber} submitted! Clinic Staff will verify your vitals/records and endorse it to ${cert.attendingDoctorName} for signature.`
+      );
+      setTimeout(() => setMcToast(''), 5000);
+    };
+
+    const getStepIndex = (status: MedicalCertificate['status']): number => {
+      if (status === 'Pending Request') return 0;
+      if (status === 'Staff Screening' || status === 'Processing') return 1;
+      if (status === 'Pending Doctor Review') return 2;
+      if (status === 'Doctor Approved') return 3;
+      if (status === 'Issued' || status === 'Released') return 4;
+      return -1;
+    };
+
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-2xl font-bold text-[#172B4D]">Medical Certificates</h1>
+          <p className="text-xs text-[#64748B]">
+            Realistic Clinical Process: Request Certificate → Staff Vitals &amp; Screening → Attending Physician Verification &amp; Sign-Off → Staff Release (Official PDF).
+          </p>
+        </div>
+
+        {mcToast && (
+          <div className="neu-raised rounded-xl p-3 text-xs font-semibold text-[#16865C] flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{mcToast}</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <NeuCard className="lg:col-span-5 space-y-4">
+            <h2 className="text-base font-bold text-[#172B4D] flex items-center gap-2">
+              <FileText className="w-4 h-4 text-[#3478F6]" />
+              <span>Request Medical Certificate</span>
+            </h2>
+
+            {completedAppointments.length === 0 && (
+              <div className="neu-inset rounded-xl p-3 text-xs text-[#9A5B08] bg-[#C68117]/10 space-y-1">
+                <div className="font-bold flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>Paalala (Clinical Requirement)</span>
+                </div>
+                <p>
+                  Wala ka pang Completed Consultation sa ngayon. Maaari ka pa ring mag-submit ng request, ngunit ire-review ng Clinic Staff at Doctor kung kailangan mo munang magpa-check-up o physical vitals bago ma-sign ang iyong Medical Certificate.
+                </p>
+              </div>
+            )}
+
+            <form onSubmit={handleSubmitMedCertRequest} className="space-y-4">
+              <NeuSelect
+                label="Purpose / Uri ng Medical Certificate"
+                value={mcPurpose}
+                onChange={(e) => setMcPurpose(e.target.value as MedicalCertificate['purpose'])}
+                options={[
+                  { value: 'Pre-Employment / Work', label: 'Pre-Employment / Work' },
+                  { value: 'Fit-to-Work Clearance', label: 'Fit-to-Work Clearance' },
+                  { value: 'School / OJT Requirement', label: 'School / OJT Requirement' },
+                  { value: 'Sick Leave / Medical Excuse', label: 'Sick Leave / Medical Excuse' },
+                  { value: 'Immunization / Vaccine Clearance', label: 'Immunization / Vaccine (Bakuna) Clearance' },
+                  { value: 'TB DOTS Treatment Clearance', label: 'TB DOTS Treatment Clearance' },
+                  { value: 'Anti-Rabies Completion Clearance', label: 'Anti-Rabies Completion Clearance' },
+                  { value: 'Travel / Sports Clearance', label: 'Travel / Sports Clearance' },
+                  { value: 'General Medical Clearance', label: 'General Medical Clearance' },
+                ]}
+              />
+
+              <NeuSelect
+                label="Link to Consultation / Check-Up Record"
+                value={mcAppointmentId}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setMcAppointmentId(val);
+                  const apt = eligibleAppointments.find((a) => a.id === val);
+                  if (apt) setMcPreferredDoctorId(apt.doctorId);
+                }}
+                options={[
+                  { value: '', label: '-- No linked visit yet (Walk-In / New Screening) --' },
+                  ...eligibleAppointments.map((a) => ({
+                    value: a.id,
+                    label: `${a.referenceNumber} · ${a.doctorName} (${a.status} · ${formatReadableDate(a.date)})`,
+                  })),
+                ]}
+              />
+
+              {!mcAppointmentId && (
+                <NeuSelect
+                  label="Preferred Certifying Physician"
+                  value={mcPreferredDoctorId}
+                  onChange={(e) => setMcPreferredDoctorId(e.target.value)}
+                  options={[
+                    { value: '', label: '-- Let Clinic Staff Assign Available Doctor --' },
+                    ...activeDoctors.map((d) => ({
+                      value: d.id,
+                      label: `${d.fullName} — ${d.specialty}`,
+                    })),
+                  ]}
+                />
+              )}
+
+              <NeuInput
+                label="Addressed To (Company / School / Agency — Optional)"
+                placeholder="e.g., HR Department, ABC Corp / University Registrar"
+                value={mcAddressedTo}
+                onChange={(e) => setMcAddressedTo(e.target.value)}
+              />
+
+              <NeuTextarea
+                label="Reason / Symptoms / Notes for Clinic Staff & Doctor"
+                rows={3}
+                placeholder="Halimbawa: Tapos na ang konsultasyon / bakuna / kailangan ng Fit-to-Work clearance para sa trabaho..."
+                value={mcNotes}
+                onChange={(e) => setMcNotes(e.target.value)}
+              />
+              <NeuButton type="submit" variant="primary" className="w-full">
+                Submit Request to Clinic Staff
+              </NeuButton>
+            </form>
+          </NeuCard>
+
+          <div className="lg:col-span-7 space-y-3">
+            <h2 className="text-base font-bold text-[#172B4D]">
+              My Medical Certificates ({myMedicalCertificates.length})
+            </h2>
+            {myMedicalCertificates.length === 0 ? (
+              <NeuCard className="text-center py-10 text-xs text-[#64748B]">
+                No Medical Certificate requests or issued records yet.
+              </NeuCard>
+            ) : (
+              myMedicalCertificates.map((cert) => {
+                const isReleased = cert.status === 'Issued' || cert.status === 'Released';
+                const isDeclined = cert.status === 'Declined / Needs Check-Up';
+                const stepIdx = getStepIndex(cert.status);
+
+                return (
+                  <NeuCard key={cert.id} className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-mono-tabular font-bold text-[#3478F6]">
+                        {cert.certificateNumber}
+                        {cert.appointmentRef ? ` · Visit ${cert.appointmentRef}` : ''}
+                      </span>
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                          isReleased
+                            ? 'bg-[#16865C]/15 text-[#16865C]'
+                            : isDeclined
+                              ? 'bg-[#C63D4D]/15 text-[#C63D4D]'
+                              : cert.status === 'Doctor Approved'
+                                ? 'bg-[#3478F6]/15 text-[#3478F6]'
+                                : 'bg-[#C68117]/15 text-[#C68117]'
+                        }`}
+                      >
+                        {cert.status}
+                      </span>
+                    </div>
+
+                    <div>
+                      <div className="text-sm font-bold text-[#172B4D]">{cert.purpose}</div>
+                      <div className="text-xs text-[#64748B]">
+                        Physician: <strong className="text-[#172B4D]">{cert.attendingDoctorName}</strong> ·{' '}
+                        {formatReadableDate(cert.issuedDate)}
+                        {cert.addressedTo ? ` · To: ${cert.addressedTo}` : ''}
+                      </div>
+                    </div>
+
+                    {/* 4-Step Realistic Workflow Stepper */}
+                    {!isDeclined ? (
+                      <div className="neu-inset rounded-xl p-2.5 grid grid-cols-4 gap-1.5 text-[10.5px]">
+                        {[
+                          { label: '1. Requested', threshold: 0 },
+                          { label: '2. Staff Vitals', threshold: 1 },
+                          { label: '3. MD Sign-Off', threshold: 3 },
+                          { label: '4. Released PDF', threshold: 4 },
+                        ].map((step) => {
+                          const done = stepIdx >= step.threshold;
+                          const active =
+                            (step.threshold === 1 && stepIdx === 1) ||
+                            (step.threshold === 3 && stepIdx === 2);
+                          return (
+                            <div
+                              key={step.label}
+                              className={`rounded-lg px-2 py-1.5 text-center font-semibold ${
+                                done
+                                  ? 'bg-[#16865C]/15 text-[#16865C]'
+                                  : active
+                                    ? 'bg-[#3478F6]/15 text-[#3478F6]'
+                                    : 'text-[#64748B]'
+                              }`}
+                            >
+                              {done ? '✓ ' : ''}
+                              {step.label}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="neu-inset rounded-xl p-3 bg-[#C63D4D]/10 text-xs text-[#C63D4D] space-y-2">
+                        <div className="font-bold">
+                          Physician Action Required: In-Person / TeleConsult Check-Up Needed
+                        </div>
+                        <p>{cert.doctorDeclineReason || 'Please book a consultation with the physician before a Medical Certificate can be signed.'}</p>
+                        <NeuButton
+                          size="sm"
+                          variant="primary"
+                          onClick={() => onNavigate('book-appointment')}
+                        >
+                          Book Consultation Now
+                        </NeuButton>
+                      </div>
+                    )}
+
+                    {cert.status === 'Doctor Approved' && (
+                      <div className="text-xs text-[#3478F6] font-semibold">
+                        ✓ Signed by {cert.attendingDoctorName}. Clinic Staff is preparing your final release copy.
+                      </div>
+                    )}
+
+                    {isReleased && (
+                      <div className="space-y-2 pt-2 border-t border-black/5">
+                        <div className="text-xs text-[#16865C] font-semibold">
+                          ✓ Digitally Signed by {cert.attendingDoctorName} ({cert.fitStatus}) &amp; Released by {cert.preparedByStaffName}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <NeuButton
+                            size="sm"
+                            icon={<Printer className="w-3.5 h-3.5" />}
+                            onClick={() => printMedicalCertificatePdf(cert)}
+                          >
+                            Print Official Copy
+                          </NeuButton>
+                          <NeuButton
+                            size="sm"
+                            variant="primary"
+                            icon={<Download className="w-3.5 h-3.5" />}
+                            onClick={() => downloadMedicalCertificatePdf(cert)}
+                          >
+                            Download Signed PDF
+                          </NeuButton>
+                        </div>
+                      </div>
+                    )}
+                  </NeuCard>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // SCREEN 12B: PATIENT PRESCRIPTIONS (RESETA / E-RX)
   if (currentScreen === 'patient-receipts') {
@@ -628,45 +959,6 @@ export const PatientPortalPages: React.FC<PatientPortalPagesProps> = ({
                     <p className="text-xs text-[#64748B] line-clamp-2 break-words">
                       Reason: <span className="text-[#172B4D]">{apt.reasonForVisit}</span>
                     </p>
-
-                    {apt.paymentStatus === 'Payment Pending Verification' && (
-                      <div className="p-3 rounded-xl bg-[#3478F6]/10 border border-[#3478F6]/30 space-y-1 text-xs mt-1">
-                        <div className="font-bold text-[#3478F6] flex items-center gap-1.5">
-                          <Clock className="w-3.5 h-3.5" />
-                          <span>{isTagalog ? 'Naisumite na ang Resibo · Verifying Payment' : 'Payment Receipt Submitted · Awaiting Clinic Verification'}</span>
-                        </div>
-                        <p className="text-[11px] text-[#64748B]">
-                          {isTagalog
-                            ? 'Naka-hold muna ang iyong appointment habang sinusuri ng clinic admin ang resibo ng iyong bayad. Idi-dispatch sa doktor kapag verified na.'
-                            : 'Your appointment request is on hold while clinic administration verifies your payment screenshot. It will be routed to the doctor upon confirmation.'}
-                        </p>
-                      </div>
-                    )}
-
-                    {(apt.paymentStatus === 'Rejected' || (apt.rejectionReason && apt.status === 'Pending')) && (
-                      <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 space-y-2 text-xs mt-1">
-                        <div className="font-bold text-rose-700 dark:text-rose-400 flex items-center gap-1.5">
-                          <AlertTriangle className="w-3.5 h-3.5" />
-                          <span>{isTagalog ? 'Tinanggihan ang Resibo ng Bayad' : 'Payment Receipt Rejected'}</span>
-                        </div>
-                        <p className="text-[11px] text-[#64748B]">
-                          <strong>{isTagalog ? 'Dahilan:' : 'Reason:'}</strong> {apt.rejectionReason || (isTagalog ? 'Hindi malinaw ang larawan ng resibo.' : 'Receipt screenshot unreadable or incomplete.')}
-                        </p>
-                        <div className="pt-1">
-                          <NeuButton
-                            size="sm"
-                            variant="primary"
-                            onClick={() => {
-                              setResubmitModalApt(apt);
-                              setResubmitImagePreview('');
-                              setResubmitError(null);
-                            }}
-                          >
-                            {isTagalog ? '📸 Mag-upload ng Bagong Resibo' : '📸 Resubmit Payment Receipt Screenshot'}
-                          </NeuButton>
-                        </div>
-                      </div>
-                    )}
 
                     {apt.cancellationReason && (
                       <p className="text-xs text-[#C63D4D] font-medium">
@@ -1313,7 +1605,9 @@ export const PatientPortalPages: React.FC<PatientPortalPagesProps> = ({
         mode="patient"
         patientProfile={patientProfile}
         onNavigate={onNavigate}
-        onBookAppointmentClick={() => onNavigate('book-appointment')}
+        onBookAppointmentClick={(symptoms) =>
+          onBookFromAssessment ? onBookFromAssessment(symptoms) : onNavigate('book-appointment')
+        }
       />
     );
   }
@@ -1626,162 +1920,6 @@ export const PatientPortalPages: React.FC<PatientPortalPagesProps> = ({
           </div>
         </div>
       </div>
-
-      {/* Resubmit Payment Receipt Modal */}
-      <NeuModal
-        isOpen={!!resubmitModalApt}
-        onClose={() => {
-          setResubmitModalApt(null);
-          setResubmitImagePreview('');
-          setResubmitError(null);
-        }}
-        title={isTagalog ? `Mag-upload ng Bagong Resibo — ${resubmitModalApt?.referenceNumber || ''}` : `Resubmit Payment Receipt Screenshot — ${resubmitModalApt?.referenceNumber || ''}`}
-        subtitle={isTagalog ? 'I-upload ang malinaw na screenshot ng GCash, Maya, o QR Ph payment receipt' : 'Upload a clear screenshot of your payment transfer receipt to resume booking verification'}
-      >
-        {resubmitModalApt && (
-          <div className="space-y-4 text-xs">
-            <div className="neu-inset p-3 rounded-xl space-y-1 bg-[#E9EEF3]">
-              <div className="font-bold text-[#172B4D]">
-                {isTagalog ? 'Muling Isusumite Para Sa:' : 'Resubmitting Receipt For:'}
-              </div>
-              <div>
-                {resubmitModalApt.doctorName} · {resubmitModalApt.departmentName}
-              </div>
-              <div className="font-mono text-[#16865C] font-semibold">
-                {formatReadableDate(resubmitModalApt.date)} ({resubmitModalApt.timeLabel})
-              </div>
-              <div className="font-extrabold text-[#3478F6] text-sm pt-1">
-                Amount: ₱{resubmitModalApt.paymentAmountPhp || 10}.00 PHP
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <label className="block font-bold text-[#172B4D]">
-                {isTagalog ? 'Mag-upload ng Bagong Screenshot (PNG, JPEG, WebP, max 5MB):' : 'Upload New Screenshot (PNG, JPEG, WebP, max 5MB):'}
-              </label>
-
-              {/* Hidden file input with ref */}
-              <input
-                ref={patientResubmitFileInputRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
-                  const validTypes = ['image/png', 'image/jpeg', 'image/webp'];
-                  if (!validTypes.includes(file.type)) {
-                    setResubmitError(isTagalog ? 'Hindi suportado ang format ng file.' : 'Invalid file format. Select PNG, JPEG, or WebP.');
-                    e.target.value = '';
-                    return;
-                  }
-                  if (file.size > 5 * 1024 * 1024) {
-                    setResubmitError(isTagalog ? 'Lumagpas sa 5MB ang sukat ng file.' : 'File size exceeds 5 MB maximum limit.');
-                    e.target.value = '';
-                    return;
-                  }
-                  setResubmitError(null);
-                  const reader = new FileReader();
-                  reader.onload = (evt) => {
-                    const res = evt.target?.result as string;
-                    if (res) setResubmitImagePreview(res);
-                  };
-                  reader.readAsDataURL(file);
-                  e.target.value = '';
-                }}
-              />
-
-              {resubmitImagePreview ? (
-                <div className="space-y-2">
-                  <div className="relative group max-h-48 overflow-hidden rounded-xl border border-black/10 bg-black/5 p-1 flex items-center justify-center">
-                    <img
-                      src={resubmitImagePreview}
-                      alt="Receipt Preview"
-                      className="max-h-44 object-contain rounded-lg"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setResubmitImagePreview('');
-                        if (patientResubmitFileInputRef.current) patientResubmitFileInputRef.current.value = '';
-                      }}
-                      className="absolute top-2 right-2 bg-rose-600 text-white rounded-full p-1 text-xs shadow hover:bg-rose-700 cursor-pointer"
-                      title="Remove image"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                  <div className="flex items-center justify-center gap-2">
-                    <NeuButton
-                      size="sm"
-                      type="button"
-                      onClick={() => patientResubmitFileInputRef.current?.click()}
-                    >
-                      {isTagalog ? 'Palitan ang Resibo' : 'Replace Receipt'}
-                    </NeuButton>
-                  </div>
-                </div>
-              ) : (
-                <div
-                  onClick={() => patientResubmitFileInputRef.current?.click()}
-                  className="neu-inset rounded-2xl p-6 flex flex-col items-center justify-center text-center cursor-pointer border-2 border-dashed border-black/20 hover:border-[#3478F6] transition-colors bg-[#E9EEF3]"
-                >
-                  <ImageIcon className="w-8 h-8 text-[#64748B] mb-2" />
-                  <div className="font-bold text-[#172B4D]">
-                    {isTagalog ? 'Pindutin para pumili ng larawan ng resibo' : 'Click to select receipt screenshot image'}
-                  </div>
-                  <div className="text-[11px] text-[#64748B] mt-0.5">
-                    PNG, JPEG, WebP (max 5 MB)
-                  </div>
-                  <NeuButton
-                    size="sm"
-                    variant="primary"
-                    type="button"
-                    className="mt-2"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      patientResubmitFileInputRef.current?.click();
-                    }}
-                  >
-                    {isTagalog ? 'Pumili ng Larawan' : 'Select Image'}
-                  </NeuButton>
-                </div>
-              )}
-              {resubmitError && (
-                <div className="text-xs font-semibold text-rose-600">{resubmitError}</div>
-              )}
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-3 border-t border-black/5">
-              <NeuButton
-                size="sm"
-                onClick={() => {
-                  setResubmitModalApt(null);
-                  setResubmitImagePreview('');
-                  setResubmitError(null);
-                }}
-              >
-                {isTagalog ? 'Kanselahin' : 'Cancel'}
-              </NeuButton>
-              <NeuButton
-                size="sm"
-                variant="primary"
-                disabled={!resubmitImagePreview}
-                onClick={() => {
-                  if (resubmitModalApt && resubmitImagePreview) {
-                    onResubmitPaymentReceipt?.(resubmitModalApt.id, resubmitImagePreview);
-                    setResubmitModalApt(null);
-                    setResubmitImagePreview('');
-                    setResubmitError(null);
-                  }
-                }}
-              >
-                {isTagalog ? 'Isumite ang Bagong Resibo' : 'Submit New Receipt'}
-              </NeuButton>
-            </div>
-          </div>
-        )}
-      </NeuModal>
     </div>
   );
 };
