@@ -34,6 +34,7 @@ import { NeuButton, NeuModal } from '../ui/NeumorphicPrimitives';
 import { LanguageSelector } from '../common/LanguageSelector';
 import { DarkModeToggle } from '../common/DarkModeToggle';
 import { SettingsPopover } from '../common/SettingsPopover';
+import { PWAInstallButton, OfflineIndicator } from '../common/PWAInstallControl';
 
 interface AppShellProps {
   currentRole: UserRole;
@@ -250,6 +251,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               </nav>
 
               <div className="pt-3 border-t border-black/5 dark:border-white/10 flex flex-col gap-2.5">
+                <PWAInstallButton compact fullWidth />
                 <DarkModeToggle variant="mobile" />
                 <LanguageSelector variant="mobile" />
                 <div className="flex flex-col gap-2 pt-1">
@@ -323,6 +325,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
           {children}
         </main>
+        <OfflineIndicator />
       </div>
     );
   }
@@ -619,6 +622,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               </div>
 
               <div className="space-y-3 pt-4 border-t border-black/5">
+                <PWAInstallButton compact fullWidth />
                 <DarkModeToggle variant="mobile" />
                 <LanguageSelector variant="mobile" />
                 <NeuButton
@@ -667,6 +671,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           Are you sure you want to sign out of your current session? Any unsaved form changes will be cleared.
         </p>
       </NeuModal>
+      <OfflineIndicator />
     </div>
   );
 };

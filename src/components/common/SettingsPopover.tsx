@@ -2,6 +2,8 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Settings, Sun, Moon, Check, X } from 'lucide-react';
 import { useLanguage, AppLanguage } from '../../context/LanguageContext';
 import { useTheme, ThemeMode } from '../../context/ThemeContext';
+import { usePWAInstall } from '../../hooks/usePWAInstall';
+import { PWAInstallButton, PWAInstallGuideModal } from './PWAInstallControl';
 
 interface SettingsPopoverProps {
   className?: string;
@@ -14,7 +16,9 @@ export const SettingsPopover: React.FC<SettingsPopoverProps> = ({
 }) => {
   const { language, setLanguage, isTagalog, t } = useLanguage();
   const { theme, isDark, setTheme } = useTheme();
+  const { isInstalled, isIOS } = usePWAInstall();
   const [isOpen, setIsOpen] = useState(false);
+  const [installGuideOpen, setInstallGuideOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
 
@@ -198,8 +202,34 @@ export const SettingsPopover: React.FC<SettingsPopoverProps> = ({
               </button>
             </div>
           </div>
+
+          {/* 3. Install / Download App */}
+          {!isInstalled && (
+            <div className="space-y-2 pt-2 border-t border-black/5 dark:border-white/10">
+              <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[#64748B] dark:text-[#A7B4CC]">
+                <span>{isTagalog ? 'App sa Telepono' : 'Mobile App'}</span>
+                <span className="font-mono text-[10px] text-[#16865C] dark:text-[#34D399]">
+                  Chrome / APK
+                </span>
+              </div>
+              <PWAInstallButton
+                compact
+                fullWidth
+                onOpenGuide={() => {
+                  setIsOpen(false);
+                  setInstallGuideOpen(true);
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
+
+      <PWAInstallGuideModal
+        isOpen={installGuideOpen}
+        onClose={() => setInstallGuideOpen(false)}
+        isIOS={isIOS}
+      />
     </div>
   );
 };

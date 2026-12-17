@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import {
   CheckCircle2,
   Clock,
@@ -302,15 +303,20 @@ export const NeuModal: React.FC<{
   maxWidth?: string;
 }> = ({ isOpen, open, onClose, title, subtitle, children, footer, maxWidth = 'max-w-lg' }) => {
   if (!(isOpen ?? open)) return null;
-  return (
+
+  const modalContent = (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#101B45]/55 dark:bg-black/75 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-title"
+      onClick={onClose}
     >
-      <div className={`neu-raised-lg rounded-[28px] w-full ${maxWidth} max-h-[90vh] flex flex-col overflow-hidden border border-[#2674FF]/20 dark:border-white/10`}>
-        <div className="px-6 py-5 border-b border-[#2674FF]/10 dark:border-white/10 flex items-start justify-between gap-4">
+      <div
+        className={`neu-raised-lg rounded-[28px] w-full ${maxWidth} max-h-[90vh] flex flex-col overflow-hidden border border-[#2674FF]/20 dark:border-white/10`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-6 py-5 border-b border-[#2674FF]/10 dark:border-white/10 flex items-start justify-between gap-4 shrink-0">
           <div>
             <h2 id="modal-title" className="text-lg font-bold text-[#101B45] dark:text-[#F0F5FF]">
               {title}
@@ -326,15 +332,20 @@ export const NeuModal: React.FC<{
             ✕
           </button>
         </div>
-        <div className="p-6 overflow-y-auto space-y-4 text-sm text-[#101B45] dark:text-[#F0F5FF]">{children}</div>
+        <div className="p-6 overflow-y-auto space-y-4 text-sm text-[#101B45] dark:text-[#F0F5FF] min-h-0 flex-1">{children}</div>
         {footer && (
-          <div className="px-6 py-4 border-t border-[#2674FF]/10 dark:border-white/10 flex items-center justify-end gap-3">
+          <div className="px-6 py-4 border-t border-[#2674FF]/10 dark:border-white/10 flex items-center justify-end gap-3 shrink-0">
             {footer}
           </div>
         )}
       </div>
     </div>
   );
+
+  if (typeof document !== 'undefined') {
+    return createPortal(modalContent, document.body);
+  }
+  return modalContent;
 };
 
 export const SkeletonBlock: React.FC<{ className?: string }> = ({ className = 'h-16 w-full' }) => (
